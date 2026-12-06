@@ -1,0 +1,3 @@
+// Not goose-to-wasm's: added in goose-lean (see ../VENDORED.md). driver.goose
+// binds system() from "libc.so.6", the Linux name; on macOS libc is libSystem.
+dylibs_macos = ["libc.so.6=libSystem.B.dylib"];
