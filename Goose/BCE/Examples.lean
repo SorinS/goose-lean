@@ -3,8 +3,8 @@ import Goose.BCE.Cert
 /-!
 # Bounds-check certificates: examples in λG
 
-Three certificates of the shapes the compiler writes, checked by `decide`,
-and what they give in λG's typing.
+Certificates of the shapes the compilers write, checked by `decide`, and
+what they give in λG's typing.
 
 1. A `for i in 0..a.len` header: the facts `0 ≤ i` and `i ≤ len a - 1` are
    the certificate's premises; under the path conditions the header states,
@@ -20,6 +20,14 @@ and what they give in λG's typing.
    (`u8_cert_premises`). And a record as the compiler writes it
    (`samples/12_huffman.goose:39`, a `u8` into a 256-element array), which
    given the binding has no premise left (`huffmanCert_premises`).
+5. Records goosew (goose-to-wasm's compiler) writes for two unsound
+   removals, which the checker rejects: a length alias `n == a.len` kept
+   across `a.push(…)` (`aliasPushCert_rejected`), and a push whose receiver
+   an argument re-points (`receiverCert_rejected`). Both are rejected
+   because the writer names the length a fact is about as it was when the
+   fact was stated; written without that, both would be accepted
+   (`aliasPushFlat_ok`, `receiverFlat_ok`): the arithmetic is fine, a
+   premise is false. docs/goosew-certificates.md has the details.
 -/
 
 namespace Goose.BCE.Examples
@@ -174,5 +182,76 @@ theorem huffman_obl : Valid huffmanCtx (huffmanCert.kind.obl huffmanCert.terms) 
     have h : e ∈ huffmanCert.premises huffmanCtx := he
     rw [huffmanCert_premises] at h
     cases h)
+
+/-! ## 5. goosew: two unsound removals, rejected -/
+
+/-- goosew's record for `a[n - 1]` in
+```
+var a: i64[>..] = [];
+let n = a.len;          // line 5: n == a.len
+a.push(5);              // line 6: a.len >= 1
+print(a[n - 1]);        // line 7: n - 1 == -1
+```
+The analysis keeps `n == a.len` across the push and reads `n - 1` as
+`a.len - 1`. The writer names the length the alias is about as it was
+before the push, `a.1#t0`, with the bridge `a#t0 ≤ a` (a push only grows),
+so the alias still bounds `n` from above but no longer from below:
+```
+C 1 index alias_push.goose:7 main
+T v:n.3 -1
+T l:a.1 0
+P
+E 0 l:a.1 -1 len@6
+E l:a.1#t0 v:n.3 0 assign@5
+P
+E v:n.3 l:a.1#t0 0 assign@5
+E l:a.1#t0 l:a.1 0 bridge@6
+```
+-/
+def aliasPushCert : Check :=
+  ⟨.index, [⟨.var "n.3", -1⟩, ⟨.len "a.1", 0⟩],
+    [.chain [⟨.zero, .len "a.1", -1, .src "len@6"⟩, ⟨.len "a.1#t0", .var "n.3", 0, .src "assign@5"⟩],
+     .chain [⟨.var "n.3", .len "a.1#t0", 0, .src "assign@5"⟩, ⟨.len "a.1#t0", .len "a.1", 0, .src "bridge@6"⟩]]⟩
+
+/-- The first chain does not link: `0 ≤ len a - 1` ends at the current
+length, the alias starts at the old one. -/
+theorem aliasPushCert_rejected : aliasPushCert.ok = false := by decide
+
+/-- The same derivation with one name for the length before and after the
+push: accepted. Its premise `len a ≤ n` is false after the push (`a.len` is
+1, `n` is 0), and the removed check would have failed. -/
+def aliasPushFlat : Check :=
+  ⟨.index, [⟨.var "n.3", -1⟩, ⟨.len "a.1", 0⟩],
+    [.chain [⟨.zero, .len "a.1", -1, .src "len@6"⟩, ⟨.len "a.1", .var "n.3", 0, .src "assign@5"⟩],
+     .chain [⟨.var "n.3", .len "a.1", 0, .src "assign@5"⟩]]⟩
+
+theorem aliasPushFlat_ok : aliasPushFlat.ok = true := by decide
+
+/-- goosew's record for `r[r.len - 1]` after `r.push(change())`, where `r` is
+a reference and `change` re-points it at an empty array
+(`test/optimizer/bce_receiver_push.goose`), in a build without goosew's fix
+for it (63e69002). The push's postcondition is about the array `r` named
+before the argument ran; the writer names that length `r.4#pre36`:
+```
+C 1 index bce_receiver_push.goose:9 main
+T l:r.4 -1
+T l:r.4 0
+P
+E 0 l:r.4#pre36 -1 len@7
+P
+```
+-/
+def receiverCert : Check :=
+  ⟨.index, [⟨.len "r.4", -1⟩, ⟨.len "r.4", 0⟩],
+    [.chain [⟨.zero, .len "r.4#pre36", -1, .src "len@7"⟩], .chain []]⟩
+
+theorem receiverCert_rejected : receiverCert.ok = false := by decide
+
+/-- Named as the receiver's current length, the same record is accepted. -/
+def receiverFlat : Check :=
+  ⟨.index, [⟨.len "r.4", -1⟩, ⟨.len "r.4", 0⟩],
+    [.chain [⟨.zero, .len "r.4", -1, .src "len@7"⟩], .chain []]⟩
+
+theorem receiverFlat_ok : receiverFlat.ok = true := by decide
 
 end Goose.BCE.Examples
