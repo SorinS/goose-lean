@@ -260,3 +260,16 @@ records and 149 had no path: the compiler's path read-back met the negative
 cycle. They were all unreachable code, which is what made the checker's
 rejection worth having: a removal whose derivation is not what the compiler
 says it is shows up.
+
+## goosew
+
+goosew, the second compiler in `third_party/goosew`, writes the same format
+with a patch (docs/goosew-certificates.md), and `bcecheck` judges it
+unchanged. Its records add premise classes, which the checker counts like
+any other: `ax:fixed` (a fixed array `T[n]` has length `n`), `ax:boundb` (a
+bound type's `x ≤ len a`) and `bridge` (a length before a push is at most
+the length after). Its bases name a value at the check (`v:i.42`,
+`l:a.7`, `t:<node>` for an operation, `l:_<node>` for the length of an
+expression that is no variable), with two suffixes for a length as it was
+earlier, `#t<n>` (before a push) and `#pre<call>` (a call's receiver before
+its arguments); to the parser they are part of an opaque name.
