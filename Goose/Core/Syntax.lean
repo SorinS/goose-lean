@@ -115,6 +115,8 @@ inductive BinOp where
 
 /-- Annotated (source) expressions. Annotations are refinement types: the
 ascription `e : T` and the signatures of the functions that `call` uses.
+The cast `a as T` also names a refinement type, but it is a run-time test,
+not an annotation.
 `len a` and `a[i]` are the slice operations. Indexing can fail at run time
 (out of bounds); its typing rule carries the obligation `0 ≤ i ∧ i < len a`. -/
 inductive Expr where
@@ -135,6 +137,9 @@ inductive Expr where
   | len (a : Atom)
   /-- `a[i]`, indexing a slice -/
   | index (a i : Atom)
+  /-- the checked cast `a as T`: tested at run time, and the program aborts
+  if the test fails. Unlike an ascription, it is not erased. -/
+  | cast (a : Atom) (T : RType)
   deriving Repr
 
 /-- A function's refined signature. Parameter refinements and the result

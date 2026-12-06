@@ -4,10 +4,11 @@ import Goose.Core.Typing
 # λG: type soundness
 
 Soundness is stated semantically, for the total big-step evaluator: if
-`Δ; Γ ⊢ e : {ν : B | p}` and `ρ ⊨ Γ`, then `e` evaluates (no primitive goes
-wrong, no division by zero, no index out of bounds, no annotation check
-fails) to a value of base
-type `B` that satisfies `p` in `ρ`. Phase 1 has no recursion, so every
+`Δ; Γ ⊢ e : {ν : B | p}` and `ρ ⊨ Γ`, then `e` does not go wrong (no
+primitive goes wrong, no division by zero, no index out of bounds, no
+annotation check fails). It evaluates to a value of base type `B` that
+satisfies `p` in `ρ`, or it aborts at a failed checked cast, the one
+outcome a program asks for (`Res.inTy`). Phase 1 has no recursion, so every
 program terminates and the big-step statement already rules out stuck
 states; progress and preservation over a small-step semantics would say
 the same thing in more pieces.
@@ -16,6 +17,8 @@ Main results:
 * `soundness`: expressions, given functions that meet their signatures;
 * `progEnv_sat`: the functions of a well-typed program meet their signatures;
 * `program_soundness`: the two together.
+* `program_soundness_castFree`: a program with no checked cast does not
+  abort either, so it evaluates to a value of its type.
 -/
 
 namespace Goose.Core
@@ -89,6 +92,24 @@ theorem Ctx.holds_mem {ρ : Env} {e : Entry} :
     ∀ {Γ : Ctx}, e ∈ Γ → Ctx.holds ρ Γ → e.holds ρ
   | _ :: _, .head _, ⟨he, _⟩ => he
   | _ :: _, .tail _ hm, ⟨_, hΓ⟩ => Ctx.holds_mem hm hΓ
+
+/-! ## Outcomes -/
+
+/-- An outcome in one type is in any type that contains it: values move
+along the inclusion, aborts stay aborts. -/
+theorem Res.inTy_mono {T₁ T₂ : RType} {ρ₁ ρ₂ : Env}
+    (h : ∀ v, T₁.denote ρ₁ v → T₂.denote ρ₂ v) :
+    ∀ {r : Res}, r.inTy T₁ ρ₁ → r.inTy T₂ ρ₂
+  | .val v, hr => h v hr
+  | .abort, _ => trivial
+
+theorem Res.inTy_ofOption {T : RType} {ρ : Env} {o : Option Val}
+    (h : ∃ v, o = some v ∧ T.denote ρ v) : (Res.ofOption o).inTy T ρ := by
+  obtain ⟨v, rfl, hv⟩ := h
+  exact hv
+
+theorem Res.ne_wrong_of_inTy {T : RType} {ρ : Env} : ∀ {r : Res}, r.inTy T ρ → r ≠ .wrong
+  | .val _, _ | .abort, _ => nofun
 
 /-! ## Atoms -/
 
@@ -290,19 +311,20 @@ theorem ArgsOk.holds {Γ : Ctx} {σ : Var → Atom} {ρ : Env} {ρf : Env}
 
 /-- `FSat φ Δ`: every function `Δ` declares is defined in `φ` and meets its
 signature: on arguments that satisfy the parameter refinements it returns
-a value that satisfies the result refinement. -/
+a value that satisfies the result refinement, or aborts at a checked cast;
+it does not go wrong. -/
 def FSat (φ : FEnv) (Δ : Sigs) : Prop :=
   ∀ f s, Δ f = some s → ∀ vs : List Val, vs.length = s.params.length →
     Ctx.holds (bindArgs (s.params.map Prod.fst) vs) s.ctx →
-    ∃ v, φ.call f vs = some v ∧ s.ret.denote (bindArgs (s.params.map Prod.fst) vs) v
+    (φ.call f vs).inTy s.ret (bindArgs (s.params.map Prod.fst) vs)
 
 theorem call_sound {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {f : FName}
     {args : List Atom} {s : Sig} {ρ : Env}
     (hs : Δ f = some s) (hnd : (s.params.map Prod.fst).Nodup)
     (hargs : ArgsOk Γ (substOf (s.params.map Prod.fst) args) args s.params)
     (hρ : Ctx.holds ρ Γ) :
-    ∃ v, φ.call f (args.map (Atom.eval ρ)) = some v ∧
-      (s.ret.subst (substOf (s.params.map Prod.fst) args)).denote ρ v := by
+    (φ.call f (args.map (Atom.eval ρ))).inTy
+      (s.ret.subst (substOf (s.params.map Prod.fst) args)) ρ := by
   have hσ := substOf_eval (s.params.map Prod.fst) args ρ
   have hlen : (args.map (Atom.eval ρ)).length = s.params.length := by
     simp [hargs.length]
@@ -312,30 +334,49 @@ theorem call_sound {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {f : FN
       show (substOf _ args x).eval ρ = a.eval ρ
       unfold substOf
       rw [lookupD_zip_nodup (.int 0) hnd hm])
-  obtain ⟨v, hv, hret⟩ := hφ f s hs _ hlen hpre
-  refine ⟨v, hv, ?_⟩
+  refine Res.inTy_mono (fun v hret => ?_) (hφ f s hs _ hlen hpre)
   rw [RType.denote_subst, hσ]
   exact hret
+
+/-! ## Index types -/
+
+/-- The conversion of an index `u32 in a` to its base type. -/
+theorem RType.idx_sub {Γ : Ctx} {a : Var} : Sub Γ (RType.idx a) (.plain .int) :=
+  ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩
+
+/-- A derived rule: a variable of type `u32 in a` indexes `a` with no further
+obligation. Its type is the proof. -/
+theorem HasType.index_idx {Δ : Sigs} {Γ : Ctx} {a i : Var}
+    (ha : AtomTy Γ (.var a) .slice) (hi : Entry.bind i (RType.idx a) ∈ Γ) :
+    HasType Δ Γ (.index (.var a) (.var i)) (.plain .int) :=
+  HasType.index ha (AtomTy.var hi) (fun _ hρ => (Ctx.holds_mem hi hρ).2)
 
 /-! ## Soundness -/
 
 /-- **Type soundness.** If `Δ; Γ ⊢ e : T`, the functions in `φ` meet the
-signatures in `Δ`, and `ρ ⊨ Γ`, then `e` evaluates without going wrong to a
-value in `⟦T⟧ρ`: of `T`'s base type, satisfying `T`'s refinement. -/
+signatures in `Δ`, and `ρ ⊨ Γ`, then `e` does not go wrong: it evaluates to
+a value in `⟦T⟧ρ`, of `T`'s base type and satisfying `T`'s refinement, or
+it aborts at a failed checked cast. -/
 theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Expr} {T : RType}
-    (h : HasType Δ Γ e T) : ∀ {ρ : Env}, Ctx.holds ρ Γ →
-      ∃ v, e.eval φ ρ = some v ∧ T.denote ρ v := by
+    (h : HasType Δ Γ e T) : ∀ {ρ : Env}, Ctx.holds ρ Γ → (e.eval φ ρ).inTy T ρ := by
   induction h with
-  | atom ha => exact fun hρ => ⟨_, rfl, selfTy_sound (ha.sound hρ)⟩
-  | binop ha hb hpre => exact fun hρ => binop_sound ha hb hpre hρ
-  | let_ _ hxΓ hx₁ hx₂ _ ih₁ ih₂ =>
+  | atom ha => exact fun hρ => selfTy_sound (ha.sound hρ)
+  | binop ha hb hpre => exact fun hρ => Res.inTy_ofOption (binop_sound ha hb hpre hρ)
+  | @let_ Γ x e₁ e₂ T₁ T₂ _ hxΓ hx₁ hx₂ _ ih₁ ih₂ =>
     intro ρ hρ
-    obtain ⟨v₁, he₁, hT₁⟩ := ih₁ hρ
-    have hρ' : Ctx.holds (ρ.set _ v₁) (.bind _ _ :: _) :=
-      ⟨by show RType.denote _ _ (ρ.set _ v₁ _); rw [Env.set_same, RType.denote_set hx₁]; exact hT₁,
-       Ctx.holds_set hxΓ hρ⟩
-    obtain ⟨v₂, he₂, hT₂⟩ := ih₂ hρ'
-    exact ⟨v₂, by simp [Expr.eval, he₁, he₂], (RType.denote_set hx₂).1 hT₂⟩
+    have h₁ := ih₁ hρ
+    simp only [Expr.eval]
+    split
+    · rename_i v₁ he₁
+      rw [he₁] at h₁
+      have hρ' : Ctx.holds (ρ.set x v₁) (.bind x T₁ :: Γ) :=
+        ⟨by show RType.denote _ _ (ρ.set x v₁ x); rw [Env.set_same, RType.denote_set hx₁]; exact h₁,
+         Ctx.holds_set hxΓ hρ⟩
+      exact Res.inTy_mono (fun v hv => (RType.denote_set hx₂).1 hv) (ih₂ hρ')
+    · trivial
+    · rename_i he₁
+      rw [he₁] at h₁
+      exact h₁.elim
   | @ite Γ c e₁ e₂ T hc _ _ ih₁ ih₂ =>
     intro ρ hρ
     obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
@@ -343,13 +384,13 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
     | true =>
       have hcond : Entry.holds ρ (.cond c.pred) := by
         show c.pred.denote ρ _; rw [Atom.pred_denote, hb]; rfl
-      obtain ⟨v, he, hT⟩ := ih₁ ⟨hcond, hρ⟩
-      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+      simp only [Expr.eval, hb]
+      exact ih₁ ⟨hcond, hρ⟩
     | false =>
       have hcond : Entry.holds ρ (.cond (.not c.pred)) := by
         show ¬ c.pred.denote ρ _; rw [Atom.pred_denote, hb]; simp
-      obtain ⟨v, he, hT⟩ := ih₂ ⟨hcond, hρ⟩
-      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+      simp only [Expr.eval, hb]
+      exact ih₂ ⟨hcond, hρ⟩
   | @guard Γ c eElse rest T hc _ _ ihElse ihRest =>
     intro ρ hρ
     obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
@@ -357,24 +398,40 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
     | true =>
       have hcond : Entry.holds ρ (.cond c.pred) := by
         show c.pred.denote ρ _; rw [Atom.pred_denote, hb]; rfl
-      obtain ⟨v, he, hT⟩ := ihRest ⟨hcond, hρ⟩
-      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+      simp only [Expr.eval, hb]
+      exact ihRest ⟨hcond, hρ⟩
     | false =>
       have hcond : Entry.holds ρ (.cond (.not c.pred)) := by
         show ¬ c.pred.denote ρ _; rw [Atom.pred_denote, hb]; simp
-      obtain ⟨v, he, hT⟩ := ihElse ⟨hcond, hρ⟩
-      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+      simp only [Expr.eval, hb]
+      exact ihElse ⟨hcond, hρ⟩
   | sub _ hsub ih =>
     intro ρ hρ
-    obtain ⟨v, he, hT⟩ := ih hρ
-    exact ⟨v, he, hsub.2 ρ v hρ hT⟩
-  | ann _ ih =>
+    exact Res.inTy_mono (fun v hv => hsub.2 ρ v hρ hv) (ih hρ)
+  | @ann Γ e T _ ih =>
     intro ρ hρ
-    obtain ⟨v, he, hT⟩ := ih hρ
-    exact ⟨v, by simp [Expr.eval, he, hT], hT⟩
+    have h₁ := ih hρ
+    simp only [Expr.eval]
+    split
+    · rename_i v he
+      rw [he] at h₁
+      have hT : T.denote ρ v := h₁
+      simp only [hT, ite_true]
+      exact hT
+    · trivial
+    · rename_i he
+      rw [he] at h₁
+      exact h₁.elim
   | call hs hnd hargs => exact fun hρ => call_sound hφ hs hnd hargs hρ
-  | len ha => exact fun hρ => len_sound ha hρ
-  | index ha hi hpre => exact fun hρ => index_sound ha hi hpre hρ
+  | len ha => exact fun hρ => Res.inTy_ofOption (len_sound ha hρ)
+  | index ha hi hpre => exact fun hρ => Res.inTy_ofOption (index_sound ha hi hpre hρ)
+  | @cast Γ a T _ =>
+    intro ρ _
+    show (castTo T ρ (a.eval ρ)).inTy T ρ
+    unfold castTo
+    split
+    · assumption
+    · trivial
 
 /-- **The functions of a well-typed program meet their signatures.** -/
 theorem progEnv_sat : ∀ {P : Program}, ProgOK P → FSat (progEnv P) (progSigs P)
@@ -386,25 +443,124 @@ theorem progEnv_sat : ∀ {P : Program}, ProgOK P → FSat (progEnv P) (progSigs
     · subst hg
       simp only [progSigs, ite_true, Option.some.injEq] at hs
       subst hs
-      obtain ⟨v, hv, hret⟩ := soundness ih hbody hpre
-      refine ⟨v, ?_, hret⟩
-      simp only [FEnv.call, progEnv, FEnv.set, ite_true, FnDef.run]
+      have hb : (d.body.eval (progEnv P) (bindArgs (d.params.map Prod.fst) vs)).inTy d.ret
+          (bindArgs (d.params.map Prod.fst) vs) := soundness ih hbody hpre
       have hlen' : vs.length = d.params.length := hlen
       have hpre' : Ctx.holds (bindArgs (d.params.map Prod.fst) vs) d.sig.ctx := hpre
-      have hv' : d.body.eval (progEnv P) (bindArgs (d.params.map Prod.fst) vs) = some v := hv
-      have hret' : d.ret.denote (bindArgs (d.params.map Prod.fst) vs) v := hret
-      simp [hlen', hpre', hv', hret']
+      simp only [FEnv.call, progEnv, FEnv.set, ite_true, FnDef.run, hlen', hpre', and_self]
+      split
+      · rename_i v hv
+        rw [hv] at hb
+        have hret : d.ret.denote (bindArgs (d.params.map Prod.fst) vs) v := hb
+        simp only [hret, ite_true]
+        exact hret
+      · trivial
+      · rename_i hv
+        rw [hv] at hb
+        exact hb.elim
     · simp only [progSigs, hg, ite_false] at hs
-      obtain ⟨v, hv, hret⟩ := ih g s hs vs hlen hpre
-      refine ⟨v, ?_, hret⟩
-      simpa [FEnv.call, progEnv, FEnv.set, hg] using hv
+      have hcall : (progEnv ((f, d) :: P)).call g vs = (progEnv P).call g vs := by
+        simp [FEnv.call, progEnv, FEnv.set, hg]
+      rw [hcall]
+      exact ih g s hs vs hlen hpre
 
 /-- **Soundness for whole programs.** An expression that is well typed
-against a well-typed program's signatures evaluates, in that program, to a
-value of its type. -/
+against a well-typed program's signatures does not go wrong in that
+program: it evaluates to a value of its type, or aborts at a checked cast. -/
 theorem program_soundness {P : Program} (hP : ProgOK P) {Γ : Ctx} {e : Expr} {T : RType}
     (h : HasType (progSigs P) Γ e T) {ρ : Env} (hρ : Ctx.holds ρ Γ) :
-    ∃ v, e.eval (progEnv P) ρ = some v ∧ T.denote ρ v :=
+    (e.eval (progEnv P) ρ).inTy T ρ :=
   soundness (progEnv_sat hP) h hρ
+
+/-! ## Programs without casts -/
+
+/-- `e` has no checked cast: it cannot abort by itself. -/
+def Expr.castFree : Expr → Bool
+  | .let_ _ e₁ e₂ => e₁.castFree && e₂.castFree
+  | .ite _ e₁ e₂ => e₁.castFree && e₂.castFree
+  | .guard _ eElse rest => eElse.castFree && rest.castFree
+  | .ann e _ => e.castFree
+  | .cast _ _ => false
+  | .atom _ | .binop _ _ _ | .call _ _ | .len _ | .index _ _ => true
+
+/-- No function body of `P` has a checked cast. -/
+def Program.castFree (P : Program) : Bool := P.all fun fd => fd.2.body.castFree
+
+/-- No call aborts. -/
+def FEnv.NoAbort (φ : FEnv) : Prop := ∀ f vs, φ.call f vs ≠ .abort
+
+theorem Res.ofOption_ne_abort : ∀ (o : Option Val), Res.ofOption o ≠ .abort
+  | some _ | none => nofun
+
+theorem Expr.eval_ne_abort {φ : FEnv} (hφ : φ.NoAbort) :
+    ∀ (e : Expr) (ρ : Env), e.castFree = true → e.eval φ ρ ≠ .abort
+  | .atom _, _, _ => nofun
+  | .binop _ _ _, _, _ => Res.ofOption_ne_abort _
+  | .let_ _ e₁ e₂, ρ, hc => by
+    simp only [Expr.castFree, Bool.and_eq_true] at hc
+    simp only [Expr.eval]
+    split
+    · exact Expr.eval_ne_abort hφ e₂ _ hc.2
+    · rename_i h; exact absurd h (Expr.eval_ne_abort hφ e₁ ρ hc.1)
+    · nofun
+  | .ite _ e₁ e₂, ρ, hc => by
+    simp only [Expr.castFree, Bool.and_eq_true] at hc
+    simp only [Expr.eval]
+    split
+    · exact Expr.eval_ne_abort hφ e₁ ρ hc.1
+    · exact Expr.eval_ne_abort hφ e₂ ρ hc.2
+    · nofun
+  | .guard _ eElse rest, ρ, hc => by
+    simp only [Expr.castFree, Bool.and_eq_true] at hc
+    simp only [Expr.eval]
+    split
+    · exact Expr.eval_ne_abort hφ rest ρ hc.2
+    · exact Expr.eval_ne_abort hφ eElse ρ hc.1
+    · nofun
+  | .ann e _, ρ, hc => by
+    simp only [Expr.eval]
+    split
+    · split <;> nofun
+    · rename_i h; exact absurd h (Expr.eval_ne_abort hφ e ρ hc)
+    · nofun
+  | .call f _, _, _ => hφ f _
+  | .len _, _, _ => Res.ofOption_ne_abort _
+  | .index _ _, _, _ => Res.ofOption_ne_abort _
+  | .cast _ _, _, hc => absurd hc nofun
+
+theorem progEnv_noAbort : ∀ (P : Program), P.castFree = true → (progEnv P).NoAbort
+  | [], _ => fun _ _ => nofun
+  | (f, d) :: P, hc => by
+    simp only [Program.castFree, List.all_cons, Bool.and_eq_true] at hc
+    have ih := progEnv_noAbort P hc.2
+    intro g vs
+    by_cases hg : g = f
+    · subst hg
+      simp only [FEnv.call, progEnv, FEnv.set, ite_true, FnDef.run]
+      split
+      · split
+        · split <;> nofun
+        · rename_i h; exact absurd h (Expr.eval_ne_abort ih _ _ hc.1)
+        · nofun
+      · nofun
+    · have hcall : (progEnv ((f, d) :: P)).call g vs = (progEnv P).call g vs := by
+        simp [FEnv.call, progEnv, FEnv.set, hg]
+      rw [hcall]
+      exact ih g vs
+
+/-- **Soundness without casts.** In a program with no checked cast, a
+well-typed expression with no checked cast evaluates to a value of its
+type: it neither goes wrong nor aborts. -/
+theorem program_soundness_castFree {P : Program} (hP : ProgOK P) (hPc : P.castFree = true)
+    {Γ : Ctx} {e : Expr} {T : RType} (h : HasType (progSigs P) Γ e T)
+    (he : e.castFree = true) {ρ : Env} (hρ : Ctx.holds ρ Γ) :
+    ∃ v, e.eval (progEnv P) ρ = .val v ∧ T.denote ρ v := by
+  have hs := program_soundness hP h hρ
+  have hna := Expr.eval_ne_abort (progEnv_noAbort P hPc) e ρ he
+  revert hs hna
+  cases e.eval (progEnv P) ρ with
+  | val v => exact fun hs _ => ⟨v, rfl, hs⟩
+  | abort => exact fun _ hna => absurd rfl hna
+  | wrong => exact fun hs _ => hs.elim
 
 end Goose.Core

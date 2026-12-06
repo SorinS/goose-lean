@@ -7,10 +7,12 @@ import Goose.Core.Syntax
   which are decidable (`Pred.decDenote`), so an annotation can also be
   checked at run time.
 * Expressions have a total big-step evaluator, `Expr.eval`. Phase 1 has no
-  recursion, so evaluation is a function. It returns `none` when evaluation
-  goes wrong: a primitive applied to the wrong kind of value, division by
-  zero, an index out of bounds, a call of an unknown function or with the
-  wrong number of arguments, or a failed run-time check of an annotation.
+  recursion, so evaluation is a function. Its outcome (`Res`) is a value,
+  an abort, or going wrong. It aborts when a checked cast `a as T` fails:
+  that is a defined outcome, which the program asked for. It goes wrong on
+  a primitive applied to the wrong kind of value, division by zero, an
+  index out of bounds, a call of an unknown function or with the wrong
+  number of arguments, or a failed run-time check of an annotation.
 * This is the *checked* semantics: every annotation is checked when it is
   reached (ascriptions, and each function's parameter and result
   refinements). Erasure (Goose/Core/Erasure.lean) removes the checks.
@@ -187,15 +189,34 @@ def Val.index : Val → Val → Option Val
     if h : 0 ≤ n ∧ n.toNat < xs.length then some (.int xs[n.toNat]) else none
   | _, _ => none
 
-/-- Semantic function environments: what each defined function computes. -/
-abbrev FEnv := FName → Option (List Val → Option Val)
+/-- The outcome of an evaluation: a value; an abort, at a failed checked
+cast; or going wrong. Soundness rules out only the last. -/
+inductive Res where
+  | val (v : Val)
+  | abort
+  | wrong
+  deriving DecidableEq, Repr
 
-def FEnv.call (φ : FEnv) (f : FName) (vs : List Val) : Option Val :=
+/-- A primitive's result: `none` is going wrong. -/
+def Res.ofOption : Option Val → Res
+  | some v => .val v
+  | none => .wrong
+
+/-- `r ∈ ⟦T⟧ρ`, for outcomes: a value of type `T`, or an abort. -/
+def Res.inTy (T : RType) (ρ : Env) : Res → Prop
+  | .val v => T.denote ρ v
+  | .abort => True
+  | .wrong => False
+
+/-- Semantic function environments: what each defined function computes. -/
+abbrev FEnv := FName → Option (List Val → Res)
+
+def FEnv.call (φ : FEnv) (f : FName) (vs : List Val) : Res :=
   match φ f with
   | some g => g vs
-  | none => none
+  | none => .wrong
 
-def FEnv.set (φ : FEnv) (f : FName) (g : List Val → Option Val) : FEnv :=
+def FEnv.set (φ : FEnv) (f : FName) (g : List Val → Res) : FEnv :=
   fun h => if h = f then some g else φ h
 
 /-- Association-list lookup with a default; the first match wins. -/
@@ -207,41 +228,50 @@ def lookupD {β : Type} (d : β) : List (Var × β) → Var → β
 argument, every other variable to `0`. -/
 def bindArgs (xs : List Var) (vs : List Val) : Env := lookupD (.int 0) (xs.zip vs)
 
+/-- The checked cast `v as T`: `v` if it is in `⟦T⟧ρ`, an abort otherwise. -/
+def castTo (T : RType) (ρ : Env) (v : Val) : Res :=
+  if T.denote ρ v then .val v else .abort
+
 /-- The checked big-step semantics of annotated expressions. -/
-def Expr.eval (φ : FEnv) (ρ : Env) : Expr → Option Val
-  | .atom a => some (a.eval ρ)
-  | .binop op a b => op.eval (a.eval ρ) (b.eval ρ)
+def Expr.eval (φ : FEnv) (ρ : Env) : Expr → Res
+  | .atom a => .val (a.eval ρ)
+  | .binop op a b => .ofOption (op.eval (a.eval ρ) (b.eval ρ))
   | .let_ x e₁ e₂ =>
     match e₁.eval φ ρ with
-    | some v => e₂.eval φ (ρ.set x v)
-    | none => none
+    | .val v => e₂.eval φ (ρ.set x v)
+    | .abort => .abort
+    | .wrong => .wrong
   | .ite c e₁ e₂ =>
     match c.eval ρ with
     | .bool true => e₁.eval φ ρ
     | .bool false => e₂.eval φ ρ
-    | _ => none
+    | _ => .wrong
   | .guard c eElse rest =>
     match c.eval ρ with
     | .bool true => rest.eval φ ρ
     | .bool false => eElse.eval φ ρ
-    | _ => none
+    | _ => .wrong
   | .ann e T =>
     match e.eval φ ρ with
-    | some v => if T.denote ρ v then some v else none
-    | none => none
+    | .val v => if T.denote ρ v then .val v else .wrong
+    | .abort => .abort
+    | .wrong => .wrong
   | .call f args => φ.call f (args.map (Atom.eval ρ))
-  | .len a => (a.eval ρ).length?
-  | .index a i => (a.eval ρ).index (i.eval ρ)
+  | .len a => .ofOption (a.eval ρ).length?
+  | .index a i => .ofOption ((a.eval ρ).index (i.eval ρ))
+  | .cast a T => castTo T ρ (a.eval ρ)
 
 /-- A function's checked semantics: check the arity and the parameter
-refinements, run the body, check the result refinement. -/
-def FnDef.run (φ : FEnv) (d : FnDef) (vs : List Val) : Option Val :=
+refinements, run the body, check the result refinement. An abort in the
+body is the call's outcome. -/
+def FnDef.run (φ : FEnv) (d : FnDef) (vs : List Val) : Res :=
   let ρ := bindArgs (d.params.map Prod.fst) vs
   if vs.length = d.params.length ∧ Ctx.holds ρ d.sig.ctx then
     match d.body.eval φ ρ with
-    | some v => if d.ret.denote ρ v then some v else none
-    | none => none
-  else none
+    | .val v => if d.ret.denote ρ v then .val v else .wrong
+    | .abort => .abort
+    | .wrong => .wrong
+  else .wrong
 
 /-- The function environment of a program. Each function sees only the
 functions defined before it. -/

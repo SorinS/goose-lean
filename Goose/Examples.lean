@@ -16,6 +16,9 @@ import Goose.Core.Erasure
    without the guard it does not.
 3. Functions: the tutorial's `inc` and `inc2` (its Ex3 and Ex4), and a
    division whose divisor the signature requires to be non-zero.
+4. Index types and the checked cast: `get(a, i: u32 in a)` indexes with no
+   obligation, and a caller with an unchecked integer casts it first, which
+   aborts where it is out of bounds.
 
 Negative results ("not typable") are proved from `soundness`: a
 derivation would make the program evaluate to a value of its type, and
@@ -51,6 +54,11 @@ theorem vcStrong_valid : vcStrong := by
   intro _ _ _ _ n _ i _
   omega
 
+/-- So `c'` holds of real slices, with `length` their length. -/
+example : ∀ xs : List Int, 0 < (xs.length : Int) → ∀ n : Int, n = xs.length →
+    ∀ i : Int, i = n - 1 → 0 ≤ i ∧ i < xs.length :=
+  vcStrong_valid (List Int) (fun xs => xs.length)
+
 /-! ### The same program in λG
 
 ```
@@ -68,7 +76,7 @@ def lastIdx : Expr :=
     (.let_ "i" (.binop .sub (.var "n") (.int 1))
       (.index (.var "a") (.var "i")))
 
-/-- `{ν:[]int | 0 ≤ len ν}`: all that is known of a slice for nothing. -/
+/-- `{ν:[]int | 0 ≤ len ν}`: the tutorial's weak precondition. -/
 def lenNonneg : RType := ⟨.slice, .le (.const 0) .lenvv⟩
 
 /-- `{ν:[]int | 0 < len ν}`: a non-empty slice. -/
@@ -127,10 +135,10 @@ theorem lastIdx_rejected :
     ¬ HasType (progSigs noFns) [.bind "a" lenNonneg] lastIdx (.plain .int) := by
   intro h
   have hρ : Ctx.holds (fun _ => .slice []) [.bind "a" lenNonneg] := by decide
-  obtain ⟨v, hv, _⟩ := program_soundness (P := noFns) trivial h hρ
-  have : lastIdx.eval (progEnv noFns) (fun _ => .slice []) = none := by decide
-  rw [this] at hv
-  cases hv
+  have hs := program_soundness (P := noFns) trivial h hρ
+  have : lastIdx.eval (progEnv noFns) (fun _ => .slice []) = .wrong := by decide
+  rw [this] at hs
+  exact hs
 
 /-! ### With a guard instead of a precondition
 
@@ -190,9 +198,9 @@ theorem lastOr_typed :
   omega
 
 /-- Run it: the last element of `[1, 2, 3]`, and `0` for the empty slice. -/
-example : lastOr.eval (progEnv noFns) (fun _ => .slice [1, 2, 3]) = some (.int 3) := by
+example : lastOr.eval (progEnv noFns) (fun _ => .slice [1, 2, 3]) = .val (.int 3) := by
   decide
-example : lastOr.eval (progEnv noFns) (fun _ => .slice []) = some (.int 0) := by
+example : lastOr.eval (progEnv noFns) (fun _ => .slice []) = .val (.int 0) := by
   decide
 
 /-! ### An index returned by a function
@@ -274,7 +282,7 @@ theorem sliceProg_ok : ProgOK sliceProg :=
 /-- A caller with a non-empty slice `s` gets an `int` back from the erased
 program, which checks no refinement. -/
 theorem last_erased {ρ : Env} (hρ : Ctx.holds ρ [.bind "s" lenPos]) :
-    ∃ v, (UExpr.call "last" [.var "s"]).eval (uprogEnv sliceProg.erase) ρ = some v ∧
+    ∃ v, (UExpr.call "last" [.var "s"]).eval (uprogEnv sliceProg.erase) ρ = .val v ∧
       (RType.plain .int).denote ρ v := by
   have h : HasType (progSigs sliceProg) [.bind "s" lenPos] (.call "last" [.var "s"])
       ((RType.plain .int).subst (substOf ["b"] [.var "s"])) :=
@@ -287,19 +295,19 @@ theorem last_erased {ρ : Env} (hρ : Ctx.holds ρ [.bind "s" lenPos]) :
         simp only [lastDef, FnDef.sig, lenPos, RType.subst, Pred.subst, ITerm.subst,
           RType.denote, Pred.denote, ITerm.denote]
         exact ⟨hv.1, by omega⟩)
-  exact erased_soundness sliceProg_ok h hρ
+  exact erased_soundness_castFree sliceProg_ok rfl h rfl hρ
 
 /-- Run it: `last([1, 2, 3]) = 3`. On the empty slice the checked semantics
 refuses the call (its precondition fails), and the erased program, which
 checks no precondition, goes wrong at `b[-1]`: the bounds trap is real, and
 only the refinement rules it out. -/
 example : (Expr.call "last" [.var "s"]).eval (progEnv sliceProg)
-    (fun _ => .slice [1, 2, 3]) = some (.int 3) := by
+    (fun _ => .slice [1, 2, 3]) = .val (.int 3) := by
   decide
-example : (Expr.call "last" [.var "s"]).eval (progEnv sliceProg) (fun _ => .slice []) = none := by
+example : (Expr.call "last" [.var "s"]).eval (progEnv sliceProg) (fun _ => .slice []) = .wrong := by
   decide
 example : (UExpr.call "last" [.var "s"]).eval (uprogEnv sliceProg.erase)
-    (fun _ => .slice []) = none := by
+    (fun _ => .slice []) = .wrong := by
   decide
 
 /-! ## 2. `guard`
@@ -360,10 +368,11 @@ theorem unguarded_decr_rejected :
   intro h
   have hρ : Ctx.holds (fun _ => .int 0) nCtx := by
     simp [nCtx, Ctx.holds, Entry.holds, RType.plain, RType.denote, Pred.denote, Val.ty]
-  obtain ⟨v, hv, hT⟩ := program_soundness (P := noFns) trivial h hρ
-  simp [Expr.eval, BinOp.eval, Atom.eval] at hv
-  subst hv
-  simp [natTy, RType.denote, Pred.denote_ge, ITerm.denote] at hT
+  have hs := program_soundness (P := noFns) trivial h hρ
+  have : (Expr.binop .sub (.var "n") (.int 1)).eval (progEnv noFns) (fun _ => .int 0) =
+      .val (.int (-1)) := by decide
+  rw [this] at hs
+  simp [Res.inTy, natTy, RType.denote, Pred.denote_ge, ITerm.denote] at hs
 
 /-! ## 3. Functions
 
@@ -506,17 +515,97 @@ theorem safeQuot_typed : HasType (progSigs prog) adCtx safeQuot (.plain .int) :=
 /-- What erasure buys for this caller: the compiled (erased) program, which
 checks nothing, still never divides by zero and always returns an `int`. -/
 theorem safeQuot_erased {ρ : Env} (hρ : Ctx.holds ρ adCtx) :
-    ∃ v, safeQuot.erase.eval (uprogEnv prog.erase) ρ = some v ∧ (RType.plain .int).denote ρ v :=
-  erased_soundness prog_ok safeQuot_typed hρ
+    ∃ v, safeQuot.erase.eval (uprogEnv prog.erase) ρ = .val v ∧ (RType.plain .int).denote ρ v :=
+  erased_soundness_castFree prog_ok rfl safeQuot_typed rfl hρ
 
 /-- Run it: `inc2(5) = 5`, `div(7, 2) = 3`, and `div(7, 0)` is refused by
 the checked semantics (its precondition fails). -/
-example : (Expr.call "inc2" [.int 5]).eval (progEnv prog) (fun _ => .int 0) = some (.int 5) := by
+example : (Expr.call "inc2" [.int 5]).eval (progEnv prog) (fun _ => .int 0) = .val (.int 5) := by
   decide
 example : (Expr.call "div" [.int 7, .int 2]).eval (progEnv prog) (fun _ => .int 0) =
-    some (.int 3) := by
+    .val (.int 3) := by
   decide
-example : (Expr.call "div" [.int 7, .int 0]).eval (progEnv prog) (fun _ => .int 0) = none := by
+example : (Expr.call "div" [.int 7, .int 0]).eval (progEnv prog) (fun _ => .int 0) = .wrong := by
+  decide
+
+/-! ## 4. Index types and the checked cast
+
+```
+fn get(a: []int, i: u32 in a) -> int { a[i] }
+fn at(a: []int, n: int) -> int { let j = n as u32 in a; get(a, j) }
+```
+
+`get`'s parameter type is its precondition. `at` has none: the cast tests
+`0 ≤ n ∧ n < len a` at run time, and aborts where the test fails.
+-/
+
+def getDef : FnDef where
+  params := [("a", .plain .slice), ("i", RType.idx "a")]
+  ret := .plain .int
+  body := .index (.var "a") (.var "i")
+
+def atDef : FnDef where
+  params := [("a", .plain .slice), ("n", .plain .int)]
+  ret := .plain .int
+  body := .let_ "j" (.cast (.var "n") (RType.idx "a")) (.call "get" [.var "a", .var "j"])
+
+/-- Newest first: `at` calls `get`. -/
+def idxProg : Program := [("at", atDef), ("get", getDef)]
+
+/-- An index of type `u32 in a` needs no proof at `a[i]`. -/
+theorem getDef_typed : HasType (progSigs []) getDef.sig.ctx getDef.body getDef.ret :=
+  HasType.index_idx (AtomTy.var (T := .plain .slice) (by simp [getDef, FnDef.sig, Sig.ctx]))
+    (by simp [getDef, FnDef.sig, Sig.ctx])
+
+theorem atDef_typed :
+    HasType (progSigs [("get", getDef)]) atDef.sig.ctx atDef.body atDef.ret := by
+  apply HasType.let_ (T₁ := RType.idx "a")
+  · exact HasType.cast (AtomTy.var (T := .plain .int) (by simp [atDef, FnDef.sig, Sig.ctx]))
+  · simp [atDef, FnDef.sig, Sig.ctx, Ctx.fv, Entry.fv, RType.fv, RType.plain, Pred.fv]
+  · simp [RType.idx, RType.fv, Pred.fv, ITerm.fv]
+  · simp [atDef, RType.fv, RType.plain, Pred.fv]
+  -- `get(a, j)`: `j : u32 in a` meets `get`'s `i : u32 in a` with `a := a`.
+  have hcall := HasType.call (Δ := progSigs [("get", getDef)])
+    (Γ := .bind "j" (RType.idx "a") :: atDef.sig.ctx)
+    (f := "get") (args := [.var "a", .var "j"]) (s := getDef.sig) (by simp [progSigs])
+    (by simp [getDef, FnDef.sig]) (by
+      refine ⟨AtomTy.var (T := .plain .slice) (by simp [atDef, FnDef.sig, Sig.ctx]),
+        ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩,
+        AtomTy.var (T := RType.idx "a") (by simp), ⟨rfl, fun ρ v hρ hv => ?_⟩, trivial⟩
+      simp [atDef, FnDef.sig, Sig.ctx, RType.idx, RType.plain, Ctx.holds, Entry.holds,
+        RType.denote, Pred.denote, ITerm.denote] at hρ
+      simp [RType.idx, selfTy, selfPred, RType.denote, Pred.denote, ITerm.denote,
+        Atom.term] at hv
+      simp [getDef, FnDef.sig, RType.idx, RType.subst, Pred.subst, ITerm.subst, substOf,
+        lookupD, Atom.lenTerm, RType.denote, Pred.denote, ITerm.denote]
+      exact ⟨hv.1, by omega, by omega⟩)
+  exact HasType.sub hcall ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩
+
+theorem idxProg_ok : ProgOK idxProg :=
+  ⟨⟨trivial, by simp [getDef], getDef_typed⟩, by simp [atDef], atDef_typed⟩
+
+/-- `at(s, n)`, for any slice and any integer, in the erased program: it
+returns an `int` or aborts at the cast; it never indexes out of bounds. -/
+theorem at_erased {ρ : Env}
+    (hρ : Ctx.holds ρ [.bind "s" (.plain .slice), .bind "n" (.plain .int)]) :
+    ((Expr.call "at" [.var "s", .var "n"]).erase.eval (uprogEnv idxProg.erase) ρ).inTy
+      ((RType.plain .int).subst (substOf ["a", "n"] [.var "s", .var "n"])) ρ :=
+  erased_soundness idxProg_ok (HasType.call (s := atDef.sig) (by simp [progSigs, idxProg])
+    (by simp [atDef, FnDef.sig]) (by
+      exact ⟨AtomTy.var (T := .plain .slice) (by simp), ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩,
+        AtomTy.var (T := .plain .int) (by simp), ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩,
+        trivial⟩)) hρ
+
+/-- Run it on `s = [1, 2, 3]`: `at(s, 1) = 2`; `at(s, 5)` aborts at the cast,
+in the checked and in the erased program alike, since erasure keeps casts. -/
+example : (Expr.call "at" [.var "s", .int 1]).eval (progEnv idxProg)
+    (fun _ => .slice [1, 2, 3]) = .val (.int 2) := by
+  decide
+example : (Expr.call "at" [.var "s", .int 5]).eval (progEnv idxProg)
+    (fun _ => .slice [1, 2, 3]) = .abort := by
+  decide
+example : (UExpr.call "at" [.var "s", .int 5]).eval (uprogEnv idxProg.erase)
+    (fun _ => .slice [1, 2, 3]) = .abort := by
   decide
 
 end Goose.Examples

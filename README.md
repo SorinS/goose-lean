@@ -18,7 +18,7 @@ With elan installed, Lake fetches the pinned toolchain on first use. The
 build must finish with no errors and no `sorry` warnings. No file uses
 `sorry`, `admit`, `axiom` or `native_decide`. `#print axioms` on the
 metatheorems (`soundness`, `progEnv_sat`, `program_soundness`, `erasure`,
-`erased_soundness`) reports only `propext` and `Quot.sound`. The examples
+`erased_soundness`, and their cast-free forms) reports only `propext` and `Quot.sound`. The examples
 also use `Classical.choice`, through `omega` and `simp`.
 
 ## What is modelled
@@ -30,7 +30,7 @@ also use `Classical.choice`, through `omega` and `simp`.
 | `Goose/Core/Typing.lean` | atoms, semantic validity and subtyping, the typing judgement `HasType`, well-typed programs `ProgOK` |
 | `Goose/Core/Soundness.lean` | frame, substitution and call lemmas, then type soundness |
 | `Goose/Core/Erasure.lean` | the erased language, `erase`, and the erasure theorems |
-| `Goose/Examples.lean` | the tutorial's page-7 VCs, then the same program over a real slice; `guard`; functions; all checked |
+| `Goose/Examples.lean` | the tutorial's page-7 VCs, then the same program over a real slice; `guard`; functions; index types and casts; all checked |
 
 ### λG
 
@@ -50,7 +50,8 @@ also use `Classical.choice`, through `omega` and `simp`.
 - **Expressions:** these are in A-normal form, as in λ_RF. An atom is a
   variable or a literal. The forms are `atom`, `binop` (`+ - * /`, `= < ≤`),
   `let`, `if`, `guard c else e; rest`, the ascription `e : T`, `call` of
-  a top-level function, and the slice operations `len a` and `a[i]`.
+  a top-level function, the slice operations `len a` and `a[i]`, and the
+  checked cast `a as T`.
   Slices are read-only and enter a program only through variables and
   parameters: there are no slice literals, and nothing builds or updates a
   slice.
@@ -60,15 +61,18 @@ also use `Classical.choice`, through `omega` and `simp`.
   parameters, and it may call only the functions defined before it.
 - **Contexts:** `Γ` is a list of bindings `x : T` and path conditions `p`.
   `Ctx.holds ρ Γ` (written `ρ ⊨ Γ`) says that every entry is true in `ρ`.
-- **Semantics:** a total big-step evaluator, `Expr.eval φ ρ e : Option Val`,
-  where `none` means the evaluation went wrong. That covers a primitive
-  applied to the wrong kind of value, division by zero, an index out of
-  bounds (`i < 0` or `len a ≤ i`), an unknown function, a wrong arity, and a
-  failed annotation check. It is the *checked* semantics: an ascription and
-  each function's parameter and result refinements are tested at run time.
-  `UExpr.eval`, on erased terms, tests no annotation. Like division by
-  zero, an out-of-bounds index is a trap in both languages (`Val.index` is
-  shared), not an annotation, so erasure keeps it.
+- **Semantics:** a total big-step evaluator, `Expr.eval φ ρ e : Res`. An
+  outcome is a value (`.val v`), an abort (`.abort`), or going wrong
+  (`.wrong`). A program aborts only at a failed checked cast `a as T`: a
+  defined outcome, which the program asked for. It goes wrong on a
+  primitive applied to the wrong kind of value, division by zero, an index
+  out of bounds (`i < 0` or `len a ≤ i`), an unknown function, a wrong
+  arity, and a failed annotation check. It is the *checked* semantics: an
+  ascription and each function's parameter and result refinements are
+  tested at run time. `UExpr.eval`, on erased terms, tests no annotation,
+  but it keeps the casts. Like division by zero, an out-of-bounds index is
+  a trap in both languages (`Val.index` is shared), not an annotation, so
+  erasure keeps it.
 
 ### Typing (`HasType Δ Γ e T`, read Δ; Γ ⊢ e : T)
 
@@ -84,6 +88,13 @@ function signatures.
 - `len a : {ν:int | ν = len a}`. Indexing carries the obligation
   `Γ ⊨ 0 ≤ i ∧ i < len a` (`inBounds a i`), and `a[i]` has type `int`: the
   logic says nothing about a slice's elements.
+- Goose's index type `u32 in a` is `RType.idx a`, the refinement
+  `{ν:int | 0 ≤ ν ∧ ν < len a}`. Its conversion to `int` is subsumption
+  (`RType.idx_sub`), and `HasType.index_idx` is the derived rule: a
+  variable of type `u32 in a` indexes `a` with no further obligation.
+- The checked cast `a as T` has type `T`, with no obligation: it is tested
+  at run time. It casts only the refinement (`a` must have `T`'s base
+  type).
 - `let x = e₁; e₂`: `x` is fresh for `Γ` and does not occur in `e₁`'s
   type or in the result type.
 - `if c` types its branches under the path conditions `c` and `¬c`.
@@ -110,15 +121,21 @@ function signatures.
   conditions with kernel-checked proofs.
 - **Mathematical integers.** This is the spec's §8, option (a). Programs
   compute on `Int`, which never overflows. Each signed operation's
-  obligation that its result fits its width is left to phase 2.
+  obligation that its result fits its width is left to phase 2. So `u32 in
+  a` has no upper bound of its own yet: `len a` bounds it.
+- **Aborts are an outcome, not an error.** Soundness rules out going wrong,
+  not aborting, so a cast is the one way a well-typed program may stop
+  early. Programs without casts (`Expr.castFree`, `Program.castFree`, a
+  syntactic check) keep the stronger guarantee that they evaluate to a
+  value.
 - **A big-step total evaluator, and soundness stated as semantic typing,**
   not progress and preservation. Phase 1 has no recursion, so every
-  program terminates. "Evaluates to `some v` with `v ∈ ⟦T⟧`" then already
-  rules out stuck states and failed checks. Over a small-step semantics,
+  program terminates. "Evaluates to `.val v` with `v ∈ ⟦T⟧`, or aborts"
+  (`Res.inTy`) then already rules out stuck states and failed checks. Over a small-step semantics,
   progress and preservation would say the same thing in more pieces. They
   become worth having once loops or recursion arrive.
 - **A semantic function environment.** `progEnv` builds, function by
-  function, what each function computes (`List Val → Option Val`). That
+  function, what each function computes (`List Val → Res`). That
   makes evaluation total without fuel, and it means `FSat` can state
   "this function meets its signature" directly.
 - **Call-site substitution sends non-parameters to `0`,** as the callee's
@@ -131,10 +148,10 @@ function signatures.
   not a slice is `0`. Since validity is semantic, a VC may use what the
   denotation makes true of every slice, notably `0 ≤ len a`. An SMT-based
   checker that keeps `len` uninterpreted would need that as an axiom of the
-  measure (phase 2, item 6). To `omega`, `len a` is an opaque integer.
+  measure (phase 2, item 8). To `omega`, `len a` is an opaque integer.
 - **Slices are `[]int` only, and read-only.** That is enough for indexing as
   a refinement. Slices of other element types, slice construction and
-  update wait for later items (update is item 5's references).
+  update wait for later items (update is item 7's references).
 - **The logic is unsorted.** A boolean read as an integer is `0`, and an
   integer read as a boolean is `false`. Soundness does not depend on this,
   because every judgement is semantic. Rejecting ill-sorted predicates, and
@@ -147,22 +164,32 @@ function signatures.
 The core theorems:
 
 - `soundness` (`Soundness.lean`): if `Δ; Γ ⊢ e : T`, the function
-  environment meets `Δ`, and `ρ ⊨ Γ`, then `e` evaluates to some `v` with
-  `v ∈ ⟦T⟧ρ`. So `v` has `T`'s base type and satisfies its refinement, and
-  no primitive goes wrong, no division by zero occurs, no index is out of
-  bounds, and no check fails.
+  environment meets `Δ`, and `ρ ⊨ Γ`, then `e` does not go wrong:
+  `(e.eval φ ρ).inTy T ρ`. It evaluates to some `v ∈ ⟦T⟧ρ`, so `v` has
+  `T`'s base type and satisfies its refinement, or it aborts at a failed
+  checked cast. No primitive goes wrong, no division by zero occurs, no
+  index is out of bounds, and no check fails.
 - `progEnv_sat`: the functions of a well-typed program (`ProgOK`) meet
-  their signatures (`FSat`).
+  their signatures (`FSat`): they return a value of the result type, or
+  abort.
 - `program_soundness`: the two together.
+- `program_soundness_castFree`: in a program with no cast, a well-typed
+  expression with no cast evaluates to a value of its type
+  (`Expr.eval_ne_abort` and `progEnv_noAbort` show it cannot abort).
 - `eval_erase_of_eval` (`Erasure.lean`): with no typing assumption,
-  wherever the checked program returns a value, the erased program returns
-  the same value. Annotations can make a program fail a check, but never
-  change what it computes.
+  wherever the checked program does not go wrong, the erased program has
+  the same outcome: the same value, or an abort at the same cast.
+  Annotations can make a program fail a check, but never change what it
+  computes.
 - `progEnv_refines`: the same, for a program's functions.
 - `erasure`: for a well-typed program, the erased and the checked
   evaluation are equal. No check that erasure removes could have failed.
-- `erased_soundness`: the erased program, the one that is compiled,
-  evaluates to a value of the refined type.
+  Erasure removes only proved checks: ascriptions and signatures go, casts
+  stay.
+- `erased_soundness`: the erased program, the one that is compiled, does
+  not go wrong: it evaluates to a value of the refined type, or aborts at
+  a cast. `erased_soundness_castFree`: with no cast, it evaluates to a
+  value.
 
 The worked examples (`Examples.lean`):
 
@@ -187,7 +214,7 @@ The worked examples (`Examples.lean`):
   returns an index into its argument, and `last(b)` indexes `b` with
   `lastIndex(b)`. The call instantiates `len a` to `len b`.
 - `last_erased`: the erased `last(s)`, for a non-empty `s`, returns an
-  `int`. Three `example`s: `last([1, 2, 3]) = 3`; on `[]` the checked
+  `int` (by `erased_soundness_castFree`). Three `example`s: `last([1, 2, 3]) = 3`; on `[]` the checked
   semantics refuses the call, and the erased program goes wrong at
   `b[-1]`, so the bounds trap is real and only the refinement rules it
   out.
@@ -200,9 +227,17 @@ The worked examples (`Examples.lean`):
   form a well-typed program.
 - `safeQuot_typed`: a caller that tests `d == 0` before calling `div(a, d)`
   is well typed.
-- `safeQuot_erased`: the erased caller never fails.
+- `safeQuot_erased`: the erased caller never fails, and returns an `int`.
 - Three `example`s run the program by `decide`: `inc2(5) = 5`,
   `div(7, 2) = 3`, and `div(7, 0)` is refused by the checked semantics.
+- `getDef_typed`, `atDef_typed` and `idxProg_ok`: `get(a, i: u32 in a)`
+  indexes `a[i]` with no obligation beyond its parameter's type, and
+  `at(a, n: int)` calls it after `let j = n as u32 in a`, with no
+  precondition of its own.
+- `at_erased`: the erased `at(s, n)`, for any slice and integer, returns
+  an `int` or aborts at the cast; it never indexes out of bounds. Three
+  `example`s on `[1, 2, 3]`: `at(s, 1) = 2`, and `at(s, 5)` aborts, in
+  the checked and in the erased program alike.
 
 ## Phase 2
 
@@ -216,20 +251,34 @@ In the suggested order:
    `{x | 0 ≤ x ∧ x < a.len}` with the implicit conversion to the base
    type. Also the checked cast `x as T`, whose run-time check stays after
    erasure. Soundness then allows "aborts at a cast" as an outcome, and
-   erasure removes only proved checks.
-3. **Fixed-width integers and overflow obligations.** Signed operations
+   erasure removes only proved checks. Done. The cast takes an atom and
+   casts only the refinement; the `u32` bound waits for item 5.
+3. **A per-build checker for bounds-check elimination.** The goose
+   compiler reports what it eliminated (`--bce-lines`); it would also emit
+   why, as the facts it used. A checker derived from the erasure theorem
+   validates every removed check of every build, so that a removed check
+   is safe because it is proved, not because the compiler is trusted.
+4. **Proved optimization hints for the C compiler, starting with `noalias`
+   for slices.** Goose's rules on references, slices and resizes imply
+   facts C compilers cannot infer (no aliasing; ranges and alignment from
+   index types and refinements). Passed to clang as `restrict`/`noalias`,
+   `__builtin_assume` or `assume_aligned`, each lets it optimize harder,
+   and each is only sound if true: so each gets a Lean theorem (for
+   example, "Goose's rules imply these two slices never overlap"). The
+   first: `noalias` for slices.
+5. **Fixed-width integers and overflow obligations.** Signed operations
    gain the VC `MIN ≤ result ≤ MAX` (option (a)). Unsigned ones use
    wrapping semantics, decided by `bv_decide` (option (b)).
-4. **Enums with variant tests** (`s is Rect`) as path conditions, and
+6. **Enums with variant tests** (`s is Rect`) as path conditions, and
    `match` narrowing.
-5. **References,** with strong updates or a read-only discipline, the
+7. **References,** with strong updates or a read-only discipline, the
    largest semantic change. This is where progress and preservation over a
    small-step semantics, with a store, pay off.
-6. **The algorithmic checker.** Bidirectional typing that emits VCs as
+8. **The algorithmic checker.** Bidirectional typing that emits VCs as
    syntax, with well-formedness (sorted, well-scoped predicates), a proof
    that it is sound against `HasType`, and VCs discharged by `omega` or
    `decide`.
-7. **Goose-Spring's wiring checker (the spec's §5):** single providers, no
+9. **Goose-Spring's wiring checker (the spec's §5):** single providers, no
    cycles, lifetimes nested, routes covered, auth before handlers. These are
    decided on finite graphs with `decide` and `omega`, which is level 3 for
    the part of Goose-Spring where it pays off; it may live in goose-spring

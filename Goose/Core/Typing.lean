@@ -15,6 +15,9 @@ The judgement `HasType Δ Γ e T`, written `Δ; Γ ⊢ e : T`.
 * `len` is a measure: `len a : {ν:int | ν = len a}`, and indexing `a[i]`
   carries the obligation `Γ ⊨ 0 ≤ i ∧ i < len a`, as division carries
   `b ≠ 0`.
+* Goose's index type `u32 in a` is the refinement `{ν:int | 0 ≤ ν ∧ ν < len a}`
+  (`RType.idx`). The checked cast `a as T` has type `T` with no obligation:
+  its run-time test is the proof, and it aborts where the test fails.
 -/
 
 namespace Goose.Core
@@ -72,6 +75,11 @@ def BinOp.pre : BinOp → Atom → Atom → Pred
 
 /-- The precondition of indexing `a[i]`: `0 ≤ i ∧ i < len a`. -/
 def inBounds (a i : Atom) : Pred := .and (.le (.const 0) i.term) (.lt i.term a.lenTerm)
+
+/-- Goose's index type `u32 in a`: `{ν:int | 0 ≤ ν ∧ ν < len a}`. Integers
+are mathematical in λG, so the `u32` bound waits for fixed-width integers;
+the conversion to the base type is subsumption. -/
+def RType.idx (a : Var) : RType := ⟨.int, .and (.le (.const 0) .vv) (.lt .vv (.len a))⟩
 
 /-- The result type of a primitive, in terms of its operands. -/
 def BinOp.resTy : BinOp → Atom → Atom → RType
@@ -184,6 +192,11 @@ inductive HasType (Δ : Sigs) : Ctx → Expr → RType → Prop where
       AtomTy Γ a .slice → AtomTy Γ i .int →
       Valid Γ (inBounds a i) →
       HasType Δ Γ (.index a i) (.plain .int)
+  /-- The checked cast `a as T`: no obligation, since it is tested at run
+  time. Only the refinement is cast, not the base type. -/
+  | cast {Γ a T} :
+      AtomTy Γ a T.base →
+      HasType Δ Γ (.cast a T) T
 
 /-! ## Programs -/
 
