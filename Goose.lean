@@ -8,6 +8,9 @@ import Goose.FixedWidth
 import Goose.BCE.Cert
 import Goose.BCE.Parse
 import Goose.BCE.Examples
+import Goose.Noalias.Model
+import Goose.Noalias.Restrict
+import Goose.Noalias.Examples
 
 /-!
 # goose-lean
