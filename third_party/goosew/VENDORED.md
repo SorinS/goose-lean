@@ -21,7 +21,7 @@ a build with upstream goose runs there (goose-to-wasm's own macOS release is
 built from its bootstrap seed instead).
 
 Build it with `scripts/build-goosew.sh`: upstream goose v2026.5 builds it in
-about 2.5 minutes (-O2) into `bin/goosew`, with `bin/stdlib` beside it. Built
+about 1.5 to 2.5 minutes (-O2) into `bin/goosew`, with `bin/stdlib` beside it. Built
 that way on macOS arm64 from 63e69002, it writes byte-for-byte the C that
 goose-to-wasm's v2026.5-2 release does for the same program.
 
