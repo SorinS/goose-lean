@@ -42,6 +42,28 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
 .lake/build/bin/bcecheck prog.cert              # -v lists every record
 ```
 
+### goosew, a second Goose compiler
+
+`third_party/goosew` is goose-to-wasm's compiler
+([mewhhaha/goose-to-wasm](https://github.com/mewhhaha/goose-to-wasm),
+Apache-2.0): about 76,000 lines of Goose that compile Goose to WebAssembly
+or to C, independently of upstream goose. It is here as a second
+implementation of the language to check the formalization's claims
+against: its bounds-check removals, as certificates `bcecheck` can judge,
+and programs on which the two compilers disagree, with the semantics as
+referee. Upstream goose builds it:
+
+```sh
+scripts/build-goosew.sh                       # bin/goosew, 1.5 to 2.5 min
+bin/goosew --check prog.goose                 # check only
+bin/goosew prog.goose --target c -O2 -o prog.c
+bin/goosew prog.goose --target c -O2 -o prog --run
+```
+
+[third_party/goosew/VENDORED.md](third_party/goosew/VENDORED.md) says
+which commit it is, what was copied and our one addition;
+`scripts/vendor-goosew.sh` refreshes it.
+
 ## What is modelled
 
 | File | Contents |
