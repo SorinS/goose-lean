@@ -118,22 +118,37 @@ Theorems, all with `#print axioms` = `[propext, Quot.sound]`:
 - `Goal.check_sound`: a checked path proves its goal wherever its edges
   hold (a contradiction because no environment satisfies all its edges).
 - `Kind.obl_of_goals`: each kind's queries imply its obligation.
-- `Edge.selfOK_sound`: the edges λG proves itself hold under the context.
+- `Edge.selfOK_sound`: the edges λG proves itself hold under the context:
+  `0 ≤ len a`, an index type's upper bound, and (since phase 2 item 5) a
+  fixed-width integer type's range, `ax:intrange` and `ax:idx0`, for a
+  variable the context binds at that type.
 - **`Check.sound`**: if `c.ok = true` and each premise of `c` is valid
   under `Γ` (`Valid Γ e.pred`), then `Valid Γ (c.kind.obl c.terms)`.
-- **`index_typed_of_cert`**: for `a[i]`, an accepted certificate whose
-  premises are valid under `Γ` gives `Δ; Γ ⊢ a[i] : int` (`HasType.index`).
+- **`index_typed_of_cert`**: for `a[i]`, with `i` of any integer type, an
+  accepted certificate whose premises are valid under `Γ` gives
+  `Δ; Γ ⊢ a[i] : int` (`HasType.index`).
   The typing derivation the erasure theorems (`erasure`,
   `erased_soundness`) take is then there: the removed check could not
   have failed.
-- **`cast_sub_of_cert`** and `cast_as_ann_of_cert`: for `x as u32 in a`, an
-  accepted certificate gives `Γ ⊢ {ν:int | ν = x} <: u32 in a`, so the
-  checked cast can be the ascription `x : u32 in a`, which erasure removes.
+- **`cast_sub_of_cert`** and `cast_as_ann_of_cert`: for `x as u32 in a`
+  with `x : u32`, an accepted certificate gives
+  `Γ ⊢ {ν:u32 | ν = x} <: u32 in a`, so the checked cast can be the
+  ascription `x : u32 in a`, which erasure removes. Since item 5,
+  `u32 in a` has the base type `u32`, so the upper bound `x < 2^32` is part
+  of the subtyping; for `x : u32` it is `x`'s own type's. For a wider `x`
+  (`u64`, `i64`) neither the certificate nor the compiler's run-time test
+  covers it: the reference has `x as (uN in a)` abort unless
+  `0 <= x < a.len`, which implies `x < 2^32` only when `a.len ≤ 2^32`.
+  That is a question for the compiler (does it rule out longer arrays, or
+  truncate?), and the theorem is stated for `x : u32`.
 
-`Goose/BCE/Examples.lean` runs three by `decide`: a `for` header's
+`Goose/BCE/Examples.lean` runs these by `decide`: a `for` header's
 certificate, from which `a[i]` type-checks under the header's conditions; an
 index type `u32 in a`, whose two edges λG discharges from the binding, so
-the certificate has no premises left; and a contradiction.
+the certificate has no premises left; a contradiction; a `u8` index whose
+`ax:intrange` edges λG discharges from the binding; and the record the
+compiler writes for `samples/12_huffman.goose:39`, which given `c : u8` has
+no premise left.
 
 `bcecheck` (`BceCheck.lean`, `Goose/BCE/Parse.lean`) reads a certificate
 file and runs `Check.ok` on every record, with `Γ = []`. It reports accepted,
@@ -152,10 +167,20 @@ an offset or a slack would show: this part of the compiler is no longer
 trusted.
 
 **Discharged in λG:** `0 ≤ len a` (`ax:len0`), true of every value
-(`Val.len_nonneg`). And an index type's bounds (`ax:idx0`, `ax:idxb`) when
-the context binds the variable as `u32 in a`. `bcecheck` runs with an
-empty context, so on real certificates only `ax:len0` is discharged; the
-index-type edges are counted as premises.
+(`Val.len_nonneg`). An index type's upper bound (`ax:idxb`) when the
+context binds the variable as `u32 in a`. And, since phase 2 item 5, a
+fixed-width integer type's range (`ax:intrange`, and the lower bound
+`ax:idx0`) when the context binds the variable at that type: the range is
+part of the type's meaning. `bcecheck` runs with an empty context, since a
+certificate names variables but not their types, so on real certificates
+only `ax:len0` is discharged and the typed axioms are counted as premises.
+They are rare: over 167 programs (`samples`, `test/stdlib`,
+`test/optimizer/bce_*`) there are 69 `ax:intrange` edges and 8 `ax:idxb`
+edges, against 355 `ax:len0`; the two programs in the results below have
+none. If the compiler wrote each variable's declared type into the
+certificate, `bcecheck` could build the context from it and discharge
+them; it does not today. `ax:lenmax` (`len ≤ 2^48`) is not dischargeable:
+λG's slices have no maximum length.
 
 **Trusted today: the premises.** That each fact holds at the program point
 where the check is. This is premise extraction, and it is the compiler's:
@@ -165,16 +190,16 @@ where the check is. This is premise extraction, and it is the compiler's:
 | `cond` | `if`/`while`/`assert` conditions, `&&`/`||` operands | a path condition, as `if` and `guard` add `.cond` to Γ; the gap is the compiler's reading of a machine comparison as a difference fact (no wrap, signedness) |
 | `for` | a `for` header: `lo ≤ i ≤ hi − 1` | λG has no loops yet; in a model with them, the loop variable's type |
 | `check` | a completed check | sound because the program stops otherwise; a λG rule would add `inBounds` to Γ after `a[i]` |
-| `assign` | `let x = e`, `x = e` | λG's selfified type `ν = x + y`, but at the machine's width (item 5) |
+| `assign` | `let x = e`, `x = e` | λG's exact result types: `ν = x + y` on a signed type, with the obligation that it is in range, and `ν = (x + y) mod 2^n` on an unsigned one (item 5) |
 | `shift`, `bridge`, `step` | `x += c` moving facts, monotone variables across generations | mutation: λG has none yet (item 7) |
 | `len` | exact lengths: literal, `resize`, `push`, a slice's bounds | slices are read-only in λG |
 | `join` | both branches of a join imply it | a flow-sensitive model |
 | `entry` | what every call site proves about the parameters | the analogue of a parameter refinement, inferred rather than declared |
-| `term`, `ax:tmp` | the ranges of `%`, `&`, `/`, `>>`, `*`, casts | fixed-width semantics (item 5) |
+| `term`, `ax:tmp` | the ranges of `%`, `&`, `/`, `>>`, `*`, casts | λG has fixed-width `+ - * /` (item 5), but not `%`, `&`, `>>` or truncating casts |
 | `inv`, `ax:ge0`, `ax:lelen` | loop invariants the compiler inferred and checked | trusted: the recording pass's induction |
-| `ax:intrange` | a sub-64-bit integer's storage range | item 5 |
-| `ax:lenmax` | `len ≤ 2^48` (the address space) | a runtime guarantee |
-| `ax:idx0`, `ax:idxb` | an index or bound type | discharged by λG given the binding |
+| `ax:intrange` | a sub-64-bit integer's storage range | discharged by λG given the binding at its type (item 5); `bcecheck` has no types |
+| `ax:lenmax` | `len ≤ 2^48` (the address space) | a runtime guarantee; λG's slices have no maximum length |
+| `ax:idx0`, `ax:idxb` | an index or bound type | discharged by λG given the binding (`ax:idx0` from any unsigned type) |
 | `match` | an integer `match` arm's range | variant tests are item 6 |
 
 Two more things are trusted with the premises:
@@ -189,8 +214,8 @@ Two more things are trusted with the premises:
   provenance, effect summaries of calls), the largest trusted part.
 
 Closing the gap means relating each premise to λG's typing of the
-function. Two routes: translate each function into λG (loops, mutation and
-fixed-width integers first: items 5 and 7) and show each premise is a
+function. Two routes: translate each function into λG (loops and mutation
+first, item 7; fixed-width integers are item 5, done) and show each premise is a
 consequence of the typing context at the check; or a premise checker that
 re-derives the easy classes (`cond`, `for`, `check`, `assign`) from the
 source at the line the certificate names, leaving the analysis-specific

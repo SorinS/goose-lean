@@ -15,9 +15,15 @@ The judgement `HasType Δ Γ e T`, written `Δ; Γ ⊢ e : T`.
 * `len` is a measure: `len a : {ν:int | ν = len a}`, and indexing `a[i]`
   carries the obligation `Γ ⊨ 0 ≤ i ∧ i < len a`, as division carries
   `b ≠ 0`.
-* Goose's index type `u32 in a` is the refinement `{ν:int | 0 ≤ ν ∧ ν < len a}`
-  (`RType.idx`). The checked cast `a as T` has type `T` with no obligation:
-  its run-time test is the proof, and it aborts where the test fails.
+* Goose's index type `u32 in a` is the refinement `{ν:u32 | 0 ≤ ν ∧ ν < len a}`
+  (`RType.idx`); its base type gives it the upper bound `ν < 2^32`. The
+  checked cast `a as T` has type `T` with no obligation: its run-time test
+  is the proof, and it aborts where the test fails.
+* Fixed-width arithmetic (`wbinop`) follows goose-spring's spec §8: a signed
+  `+ - * /` carries the obligation `MIN ≤ result ≤ MAX` (option (a)), so a
+  well-typed program has no signed overflow; an unsigned one wraps, and its
+  result refinement is about the wrapped value, `ν = (x + y) mod 2^n`
+  (option (b)).
 -/
 
 namespace Goose.Core
@@ -47,6 +53,7 @@ has no equality on slices, so a slice is selfified through its measure:
 `len ν = len a`. -/
 def selfPred : BaseTy → Atom → Pred
   | .int, a => .eq .vv a.term
+  | .word _, a => .eq .vv a.term
   | .bool, a => .iff .bvv a.pred
   | .slice, a => .eq .lenvv a.lenTerm
 
@@ -57,6 +64,8 @@ def selfTy (B : BaseTy) (a : Atom) : RType := ⟨B, selfPred B a⟩
 inductive AtomTy (Γ : Ctx) : Atom → BaseTy → Prop where
   | var {x : Var} {T : RType} : Entry.bind x T ∈ Γ → AtomTy Γ (.var x) T.base
   | int {n : Int} : AtomTy Γ (.int n) .int
+  /-- A literal has every fixed-width type whose range it is in. -/
+  | word {n : Int} {k : IntTy} : (Val.int n).hasTy (.word k) = true → AtomTy Γ (.int n) (.word k)
   | bool {b : Bool} : AtomTy Γ (.bool b) .bool
 
 /-- `Γ ⊨ p`: the closed predicate `p` holds in every environment satisfying
@@ -76,10 +85,10 @@ def BinOp.pre : BinOp → Atom → Atom → Pred
 /-- The precondition of indexing `a[i]`: `0 ≤ i ∧ i < len a`. -/
 def inBounds (a i : Atom) : Pred := .and (.le (.const 0) i.term) (.lt i.term a.lenTerm)
 
-/-- Goose's index type `u32 in a`: `{ν:int | 0 ≤ ν ∧ ν < len a}`. Integers
-are mathematical in λG, so the `u32` bound waits for fixed-width integers;
-the conversion to the base type is subsumption. -/
-def RType.idx (a : Var) : RType := ⟨.int, .and (.le (.const 0) .vv) (.lt .vv (.len a))⟩
+/-- Goose's index type `u32 in a`: `{ν:u32 | 0 ≤ ν ∧ ν < len a}`. Its base
+type bounds it by `2^32 - 1` as well; the conversion to the base type `u32`
+is subsumption. -/
+def RType.idx (a : Var) : RType := ⟨.word .u32, .and (.le (.const 0) .vv) (.lt .vv (.len a))⟩
 
 /-- The result type of a primitive, in terms of its operands. -/
 def BinOp.resTy : BinOp → Atom → Atom → RType
@@ -93,6 +102,49 @@ def BinOp.resTy : BinOp → Atom → Atom → RType
   | .lt, a, b => ⟨.bool, .iff .bvv (.lt a.term b.term)⟩
   | .le, a, b => ⟨.bool, .iff .bvv (.le a.term b.term)⟩
 
+/-! ### Fixed-width primitives -/
+
+/-- The exact product of two atoms: linear when either is a literal. -/
+def mulTerm : Atom → Atom → ITerm
+  | .int k, b => .mulc k b.term
+  | a, .int k => .mulc k a.term
+  | a, b => .mul a.term b.term
+
+/-- `k.min ≤ t ≤ k.max`: `t` is in the range of `k`. -/
+def IntTy.rangeP (k : IntTy) (t : ITerm) : Pred :=
+  .and (.le (.const k.min) t) (.le t (.const k.max))
+
+/-- The obligation that the exact result `t` does not overflow: its range
+for a signed type, nothing for an unsigned one, which wraps. -/
+def IntTy.noOverflow (k : IntTy) (t : ITerm) : Pred := if k.signed then k.rangeP t else .tt
+
+/-- What a fixed-width result is, in terms of its exact value `t`: `t` itself
+if signed (its obligation keeps it in range), `t mod 2^n` if unsigned. -/
+def IntTy.resTerm (k : IntTy) (t : ITerm) : ITerm := if k.signed then t else .modc k.modulus t
+
+/-- The precondition of a primitive on `k`: no signed overflow, and a
+non-zero divisor. Signed division overflows only at `MIN / -1`. -/
+def IntTy.pre (k : IntTy) : BinOp → Atom → Atom → Pred
+  | .add, a, b => k.noOverflow (.add a.term b.term)
+  | .sub, a, b => k.noOverflow (.sub a.term b.term)
+  | .mul, a, b => k.noOverflow (mulTerm a b)
+  | .div, a, b =>
+    if k.signed then
+      .and (.not (.eq b.term (.const 0)))
+        (.not (.and (.eq a.term (.const k.min)) (.eq b.term (.const (-1)))))
+    else .not (.eq b.term (.const 0))
+  | _, _, _ => .tt
+
+/-- The result type of a primitive on `k`. -/
+def IntTy.resTy (k : IntTy) : BinOp → Atom → Atom → RType
+  | .add, a, b => ⟨.word k, .eq .vv (k.resTerm (.add a.term b.term))⟩
+  | .sub, a, b => ⟨.word k, .eq .vv (k.resTerm (.sub a.term b.term))⟩
+  | .mul, a, b => ⟨.word k, .eq .vv (k.resTerm (mulTerm a b))⟩
+  | .div, _, _ => ⟨.word k, .tt⟩
+  | .eq, a, b => ⟨.bool, .iff .bvv (.eq a.term b.term)⟩
+  | .lt, a, b => ⟨.bool, .iff .bvv (.lt a.term b.term)⟩
+  | .le, a, b => ⟨.bool, .iff .bvv (.le a.term b.term)⟩
+
 /-! ## Substitution of atoms for variables, for call sites -/
 
 def ITerm.subst (σ : Var → Atom) : ITerm → ITerm
@@ -102,6 +154,8 @@ def ITerm.subst (σ : Var → Atom) : ITerm → ITerm
   | .add a b => .add (a.subst σ) (b.subst σ)
   | .sub a b => .sub (a.subst σ) (b.subst σ)
   | .mulc k a => .mulc k (a.subst σ)
+  | .mul a b => .mul (a.subst σ) (b.subst σ)
+  | .modc m a => .modc m (a.subst σ)
   | .len x => (σ x).lenTerm
   | .lenvv => .lenvv
 
@@ -147,6 +201,12 @@ inductive HasType (Δ : Sigs) : Ctx → Expr → RType → Prop where
       AtomTy Γ a .int → AtomTy Γ b .int →
       Valid Γ (op.pre a b) →
       HasType Δ Γ (.binop op a b) (op.resTy a b)
+  /-- A fixed-width primitive: both operands have type `k`; a signed result
+  must be proved in range. -/
+  | wbinop {Γ k op a b} :
+      AtomTy Γ a (.word k) → AtomTy Γ b (.word k) →
+      Valid Γ (k.pre op a b) →
+      HasType Δ Γ (.wbinop k op a b) (k.resTy op a b)
   /-- `let`: `x` must be fresh for `Γ` and must not occur in `T₁` or `T₂`
   (the result type cannot mention the local). -/
   | let_ {Γ x e₁ e₂ T₁ T₂} :
@@ -186,16 +246,19 @@ inductive HasType (Δ : Sigs) : Ctx → Expr → RType → Prop where
   | len {Γ a} :
       AtomTy Γ a .slice →
       HasType Δ Γ (.len a) ⟨.int, .eq .vv a.lenTerm⟩
-  /-- `a[i]`: the index must be proved in bounds. The logic says nothing about
-  a slice's elements, so the element is a plain `int`. -/
-  | index {Γ a i} :
-      AtomTy Γ a .slice → AtomTy Γ i .int →
+  /-- `a[i]`: the index, of any integer type, must be proved in bounds. The
+  logic says nothing about a slice's elements, so the element is a plain
+  `int`. -/
+  | index {Γ a i B} :
+      AtomTy Γ a .slice → AtomTy Γ i B → B.isNum = true →
       Valid Γ (inBounds a i) →
       HasType Δ Γ (.index a i) (.plain .int)
   /-- The checked cast `a as T`: no obligation, since it is tested at run
-  time. Only the refinement is cast, not the base type. -/
-  | cast {Γ a T} :
-      AtomTy Γ a T.base →
+  time. It casts the refinement, and between integer types the range: an
+  integer is the same number in every type, and the test includes `T`'s
+  range (`n as u32 in a` checks `0 ≤ n < len a` and `n < 2^32`). -/
+  | cast {Γ a B T} :
+      AtomTy Γ a B → (B = T.base ∨ (B.isNum = true ∧ T.base.isNum = true)) →
       HasType Δ Γ (.cast a T) T
 
 /-! ## Programs -/

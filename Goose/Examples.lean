@@ -125,7 +125,7 @@ theorem lastIdx_typed :
   · simp [RType.fv, BinOp.resTy, Atom.term, Pred.fv, ITerm.fv]
   · simp [RType.fv, RType.plain, Pred.fv]
   exact HasType.index (AtomTy.var (T := lenPos) (by simp))
-    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp))
+    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp)) rfl
     lastIdx_vc_strong_valid
 
 /-- With only `0 ≤ len a`, the program does not type-check: there is no
@@ -190,7 +190,7 @@ theorem lastOr_typed :
   · simp [RType.fv, BinOp.resTy, Atom.term, Pred.fv, ITerm.fv]
   · simp [RType.fv, RType.plain, Pred.fv]
   refine HasType.index (AtomTy.var (T := .plain .slice) (by simp))
-    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp)) (fun ρ hρ => ?_)
+    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp)) rfl (fun ρ hρ => ?_)
   simp [lenOfA, nPosTy, Ctx.holds, Entry.holds, RType.denote, RType.plain, BinOp.resTy,
     Atom.pred, Atom.term, Pred.denote, Pred.denote_iff, ITerm.denote] at hρ
   have hn := hρ.2.2.1.2.1 hρ.2.1
@@ -269,7 +269,7 @@ theorem lastDef_typed :
       Atom.lenTerm, Pred.fv, ITerm.fv]
   · simp [lastDef, RType.fv, RType.plain, Pred.fv]
   refine HasType.index (AtomTy.var (T := lenPos) (by simp [lastDef, FnDef.sig, Sig.ctx]))
-    (AtomTy.var (T := jTy) (by simp)) (fun ρ hρ => ?_)
+    (AtomTy.var (T := jTy) (by simp)) rfl (fun ρ hρ => ?_)
   simp [jTy, lastIndexDef, lastDef, FnDef.sig, Sig.ctx, lenPos, RType.subst, Pred.subst,
     ITerm.subst, substOf, lookupD, Atom.lenTerm, Ctx.holds, Entry.holds, RType.denote,
     Pred.denote, ITerm.denote] at hρ
@@ -367,7 +367,7 @@ theorem unguarded_decr_rejected :
     ¬ HasType (progSigs noFns) nCtx (.binop .sub (.var "n") (.int 1)) natTy := by
   intro h
   have hρ : Ctx.holds (fun _ => .int 0) nCtx := by
-    simp [nCtx, Ctx.holds, Entry.holds, RType.plain, RType.denote, Pred.denote, Val.ty]
+    simp [nCtx, Ctx.holds, Entry.holds, RType.plain, RType.denote, Pred.denote, Val.hasTy]
   have hs := program_soundness (P := noFns) trivial h hρ
   have : (Expr.binop .sub (.var "n") (.int 1)).eval (progEnv noFns) (fun _ => .int 0) =
       .val (.int (-1)) := by decide
@@ -561,6 +561,7 @@ theorem atDef_typed :
     HasType (progSigs [("get", getDef)]) atDef.sig.ctx atDef.body atDef.ret := by
   apply HasType.let_ (T₁ := RType.idx "a")
   · exact HasType.cast (AtomTy.var (T := .plain .int) (by simp [atDef, FnDef.sig, Sig.ctx]))
+      (.inr ⟨rfl, rfl⟩)
   · simp [atDef, FnDef.sig, Sig.ctx, Ctx.fv, Entry.fv, RType.fv, RType.plain, Pred.fv]
   · simp [RType.idx, RType.fv, Pred.fv, ITerm.fv]
   · simp [atDef, RType.fv, RType.plain, Pred.fv]

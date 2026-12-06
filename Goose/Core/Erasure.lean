@@ -19,6 +19,14 @@ erasure of annotated programs, and proves:
   aborts at a checked cast. `erased_soundness_castFree`: with no cast, it
   evaluates to a value.
 
+The erased program is also the *release* build of fixed-width arithmetic:
+there a signed result out of range wraps, where the checked semantics (the
+debug build) goes wrong. `IntTy.evalOp_unchecked` shows the two agree
+wherever the checked operation does not go wrong, so `erasure` also says
+that in a well-typed program no signed operation overflows, and the
+release build's wrapping and the debug build's abort never differ
+(`release_eq_debug` restates it under that name).
+
 Erasure removes only proved checks: the ascriptions and the functions'
 parameter and result refinements. The checked cast `a as T` is not proved,
 so it stays, and an abort at a cast is an outcome of both languages. The
@@ -34,6 +42,7 @@ namespace Goose.Core
 inductive UExpr where
   | atom (a : Atom)
   | binop (op : BinOp) (a b : Atom)
+  | wbinop (k : IntTy) (op : BinOp) (a b : Atom)
   | let_ (x : Var) (e₁ e₂ : UExpr)
   | ite (c : Atom) (e₁ e₂ : UExpr)
   | guard (c : Atom) (eElse rest : UExpr)
@@ -51,10 +60,48 @@ structure UFnDef where
 
 abbrev UProgram := List (FName × UFnDef)
 
-/-- Evaluation of erased expressions. No annotation is checked; casts are. -/
+/-- An unchecked (release) fixed-width primitive agrees with the checked
+(debug) one wherever the checked one does not go wrong: the two differ only
+on a signed result out of range, which the debug build traps and the
+release build wraps. -/
+theorem IntTy.evalOp_unchecked {k : IntTy} {op : BinOp} {va vb v : Val}
+    (h : k.evalOp true op va vb = some v) : k.evalOp false op va vb = some v := by
+  have hfit : ∀ {x : Int}, k.fit true x = some v → k.fit false x = some v := fun {x} hx => by
+    unfold IntTy.fit at hx ⊢
+    cases hs : k.signed <;> simp only [hs, ite_true, Bool.false_eq_true, ite_false] at hx ⊢
+    · exact hx
+    · by_cases hr : k.min ≤ x ∧ x ≤ k.max
+      · simp only [hr, and_self, ite_true] at hx ⊢; exact hx
+      · simp only [hr, ite_false] at hx; cases hx
+  cases op <;> cases va <;> cases vb <;> simp only [IntTy.evalOp] at h ⊢ <;>
+    first | exact h | exact hfit h | (cases h) | skip
+  split at h
+  · cases h
+  · rename_i h0
+    simp only [h0, ite_false]
+    split at h
+    · cases h
+    · rename_i hm
+      simp only [hm, ite_false]
+      exact hfit h
+
+/-- A signed result in range is its own wrap-around: the release build's
+arithmetic is `IntTy.wrap` throughout. -/
+theorem IntTy.wrap_of_range {k : IntTy} {x : Int} (h1 : k.min ≤ x) (h2 : x ≤ k.max) :
+    k.wrap x = x := by
+  unfold IntTy.wrap
+  cases k <;> simp only [IntTy.signed, IntTy.min, IntTy.max, IntTy.modulus, ite_true,
+    Bool.false_eq_true, ite_false] at h1 h2 ⊢
+  all_goals first
+    | (rw [Int.emod_eq_of_lt (by omega) (by omega)]; omega)
+    | (rw [Int.emod_eq_of_lt h1 (by omega)])
+
+/-- Evaluation of erased expressions. No annotation is checked; casts are.
+Fixed-width arithmetic is the release build's: signed results wrap. -/
 def UExpr.eval (φ : FEnv) (ρ : Env) : UExpr → Res
   | .atom a => .val (a.eval ρ)
   | .binop op a b => .ofOption (op.eval (a.eval ρ) (b.eval ρ))
+  | .wbinop k op a b => .ofOption (k.evalOp false op (a.eval ρ) (b.eval ρ))
   | .let_ x e₁ e₂ =>
     match e₁.eval φ ρ with
     | .val v => e₂.eval φ (ρ.set x v)
@@ -88,6 +135,7 @@ def uprogEnv : UProgram → FEnv
 def Expr.erase : Expr → UExpr
   | .atom a => .atom a
   | .binop op a b => .binop op a b
+  | .wbinop k op a b => .wbinop k op a b
   | .let_ x e₁ e₂ => .let_ x e₁.erase e₂.erase
   | .ite c e₁ e₂ => .ite c e₁.erase e₂.erase
   | .guard c eElse rest => .guard c eElse.erase rest.erase
@@ -111,6 +159,12 @@ theorem eval_erase_of_eval {φc φe : FEnv} (hr : φc.Refines φe) :
     ∀ (e : Expr) (ρ : Env), e.eval φc ρ ≠ .wrong → e.erase.eval φe ρ = e.eval φc ρ
   | .atom _, _, _ => rfl
   | .binop _ _ _, _, _ => rfl
+  | .wbinop k op a b, ρ, h => by
+    simp only [Expr.eval] at h
+    simp only [Expr.erase, UExpr.eval, Expr.eval]
+    cases hc : k.evalOp true op (a.eval ρ) (b.eval ρ) with
+    | none => rw [hc] at h; exact absurd rfl h
+    | some v => rw [IntTy.evalOp_unchecked hc]
   | .let_ x e₁ e₂, ρ, h => by
     simp only [Expr.eval] at h
     simp only [Expr.erase, UExpr.eval, Expr.eval]
@@ -212,5 +266,16 @@ theorem erased_soundness_castFree {P : Program} (hP : ProgOK P) (hPc : P.castFre
     ∃ v, e.erase.eval (uprogEnv P.erase) ρ = .val v ∧ T.denote ρ v := by
   rw [erasure hP h hρ]
   exact program_soundness_castFree hP hPc h he hρ
+
+/-- **No signed overflow.** In a well-typed program, the release build, in
+which signed arithmetic wraps and no annotation is checked, computes exactly
+what the checked semantics computes, in which a signed overflow goes wrong
+(the debug build's abort). So no signed operation overflows, and the two
+builds never differ. This is `erasure`, under the name of what it says
+about overflow. -/
+theorem release_eq_debug {P : Program} (hP : ProgOK P) {Γ : Ctx} {e : Expr} {T : RType}
+    (h : HasType (progSigs P) Γ e T) {ρ : Env} (hρ : Ctx.holds ρ Γ) :
+    e.erase.eval (uprogEnv P.erase) ρ = e.eval (progEnv P) ρ :=
+  erasure hP h hρ
 
 end Goose.Core

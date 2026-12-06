@@ -5,8 +5,8 @@ import Goose.Core.Typing
 
 Soundness is stated semantically, for the total big-step evaluator: if
 `Δ; Γ ⊢ e : {ν : B | p}` and `ρ ⊨ Γ`, then `e` does not go wrong (no
-primitive goes wrong, no division by zero, no index out of bounds, no
-annotation check fails). It evaluates to a value of base type `B` that
+primitive goes wrong, no division by zero, no signed overflow, no index out
+of bounds, no annotation check fails). It evaluates to a value of base type `B` that
 satisfies `p` in `ρ`, or it aborts at a failed checked cast, the one
 outcome a program asks for (`Res.inTy`). Phase 1 has no recursion, so every
 program terminates and the big-step statement already rules out stuck
@@ -38,9 +38,13 @@ theorem ITerm.denote_congr {ρ₁ ρ₂ : Env} {v : Val} :
     simp only [ITerm.denote]
     rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy])),
       ITerm.denote_congr b (fun y hy => h y (by simp [ITerm.fv, hy]))]
-  | .mulc _ a, h => by
+  | .mulc _ a, h | .modc _ a, h => by
     simp only [ITerm.denote]
     rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy]))]
+  | .mul a b, h => by
+    simp only [ITerm.denote]
+    rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy])),
+      ITerm.denote_congr b (fun y hy => h y (by simp [ITerm.fv, hy]))]
   | .len x, h => by simp [ITerm.denote, h x (by simp [ITerm.fv])]
   | .lenvv, _ => rfl
 
@@ -114,10 +118,11 @@ theorem Res.ne_wrong_of_inTy {T : RType} {ρ : Env} : ∀ {r : Res}, r.inTy T ρ
 /-! ## Atoms -/
 
 theorem AtomTy.sound {Γ : Ctx} {a : Atom} {B : BaseTy} {ρ : Env}
-    (h : AtomTy Γ a B) (hρ : Ctx.holds ρ Γ) : (a.eval ρ).ty = B := by
+    (h : AtomTy Γ a B) (hρ : Ctx.holds ρ Γ) : (a.eval ρ).hasTy B = true := by
   cases h with
   | var hm => exact (Ctx.holds_mem hm hρ).1
   | int => rfl
+  | word hk => exact hk
   | bool => rfl
 
 theorem Atom.term_denote (ρ : Env) (v : Val) :
@@ -134,11 +139,12 @@ theorem Atom.pred_denote (ρ : Env) (v : Val) :
   | .int _ => by simp [Atom.pred, Atom.eval, Pred.denote]
   | .bool b => by cases b <;> simp [Atom.pred, Atom.eval, Pred.denote]
 
-theorem selfTy_sound {a : Atom} {B : BaseTy} {ρ : Env} (h : (a.eval ρ).ty = B) :
+theorem selfTy_sound {a : Atom} {B : BaseTy} {ρ : Env} (h : (a.eval ρ).hasTy B = true) :
     (selfTy B a).denote ρ (a.eval ρ) := by
   refine ⟨h, ?_⟩
   cases B with
   | int => simp [selfTy, selfPred, Pred.denote, ITerm.denote, Atom.term_denote]
+  | word => simp [selfTy, selfPred, Pred.denote, ITerm.denote, Atom.term_denote]
   | bool =>
     simp only [selfTy, selfPred]
     rw [Pred.denote_iff, Atom.pred_denote]
@@ -151,8 +157,8 @@ theorem binop_sound {Γ : Ctx} {op : BinOp} {a b : Atom} {ρ : Env}
     (ha : AtomTy Γ a .int) (hb : AtomTy Γ b .int) (hpre : Valid Γ (op.pre a b))
     (hρ : Ctx.holds ρ Γ) :
     ∃ v, op.eval (a.eval ρ) (b.eval ρ) = some v ∧ (op.resTy a b).denote ρ v := by
-  obtain ⟨m, hm⟩ := Val.ty_eq_int.1 (ha.sound hρ)
-  obtain ⟨n, hn⟩ := Val.ty_eq_int.1 (hb.sound hρ)
+  obtain ⟨m, hm⟩ := Val.hasTy_int.1 (ha.sound hρ)
+  obtain ⟨n, hn⟩ := Val.hasTy_int.1 (hb.sound hρ)
   have hpre' := hpre ρ hρ
   have ta : ∀ w, a.term.denote ρ w = m := fun w => by rw [Atom.term_denote, hm]; rfl
   have tb : ∀ w, b.term.denote ρ w = n := fun w => by rw [Atom.term_denote, hn]; rfl
@@ -163,12 +169,12 @@ theorem binop_sound {Γ : Ctx} {op : BinOp} {a b : Atom} {ρ : Env}
   | mul =>
     refine ⟨_, rfl, ?_⟩
     cases a <;> cases b <;>
-      simp_all [BinOp.resTy, RType.denote, Pred.denote, ITerm.denote, Atom.term, Atom.eval,
+      simp_all [BinOp.resTy, RType.denote, Val.hasTy, Pred.denote, ITerm.denote, Atom.term, Atom.eval,
         Int.mul_comm]
   | div =>
     have hn0 : n ≠ 0 := by simpa [BinOp.pre, Pred.denote, ITerm.denote, tb] using hpre'
     exact ⟨.int (m.tdiv n), by simp [BinOp.eval, hn0],
-      by simp [BinOp.resTy, RType.denote, Pred.denote]⟩
+      by simp [BinOp.resTy, RType.denote, Val.hasTy, Pred.denote]⟩
   | eq =>
     refine ⟨_, rfl, rfl, ?_⟩
     simp only [BinOp.resTy]
@@ -185,21 +191,157 @@ theorem binop_sound {Γ : Ctx} {op : BinOp} {a b : Atom} {ρ : Env}
     rw [Pred.denote_iff]
     simp [Pred.denote, ta, tb]
 
+/-! ## Fixed-width primitives -/
+
+theorem IntTy.unsigned_range : ∀ {k : IntTy}, k.signed = false →
+    k.min = 0 ∧ k.max = (k.modulus : Int) - 1
+  | .u8, _ | .u16, _ | .u32, _ | .u64, _ => ⟨rfl, by decide⟩
+
+theorem IntTy.signed_range : ∀ {k : IntTy}, k.signed = true →
+    ∃ h : Int, 0 < h ∧ k.min = -h ∧ k.max = h - 1
+  | .i8, _ => ⟨128, by decide, rfl, rfl⟩
+  | .i16, _ => ⟨32768, by decide, rfl, rfl⟩
+  | .i32, _ => ⟨2147483648, by decide, rfl, rfl⟩
+  | .i64, _ => ⟨9223372036854775808, by decide, rfl, rfl⟩
+
+theorem IntTy.modulus_pos (k : IntTy) : 0 < (k.modulus : Int) := by
+  cases k <;> decide
+
+/-- Signed division stays in range, except at `MIN / -1`: the quotient is
+at most the dividend in absolute value, and only `-MIN` is too large. -/
+theorem tdiv_range {h a b : Int} (hh : 0 < h) (ha1 : -h ≤ a) (ha2 : a ≤ h - 1)
+    (hb0 : b ≠ 0) (hm : ¬(a = -h ∧ b = -1)) : -h ≤ a.tdiv b ∧ a.tdiv b ≤ h - 1 := by
+  by_cases hb1 : b = 1
+  · subst hb1; rw [Int.tdiv_one]; exact ⟨ha1, ha2⟩
+  by_cases hbm : b = -1
+  · subst hbm
+    rw [Int.tdiv_neg, Int.tdiv_one]
+    have : a ≠ -h := fun he => hm ⟨he, rfl⟩
+    clear hm
+    exact ⟨by omega, by omega⟩
+  clear hm
+  have hq := Int.natAbs_tdiv a b
+  have h2 : 2 ≤ b.natAbs := by omega
+  have hle : a.natAbs / b.natAbs ≤ a.natAbs / 2 := Nat.div_le_div_left h2 (by decide)
+  have : (a.tdiv b).natAbs ≤ a.natAbs / 2 := by
+    rw [hq]; exact hle
+  clear hq hle
+  exact ⟨by omega, by omega⟩
+
+/-- A result that the obligation keeps in range, if the type is signed, is a
+value of the type: the exact value if signed, wrapped if unsigned. -/
+theorem IntTy.fit_sound {k : IntTy} {x : Int}
+    (hr : k.signed = true → k.min ≤ x ∧ x ≤ k.max) :
+    ∃ v, k.fit true x = some v ∧ v.hasTy (.word k) = true ∧
+      v.toInt = if k.signed then x else x % (k.modulus : Int) := by
+  cases hs : k.signed with
+  | true =>
+    obtain ⟨h1, h2⟩ := hr hs
+    exact ⟨.int x, by simp [IntTy.fit, hs, h1, h2], by simp [Val.hasTy, h1, h2], rfl⟩
+  | false =>
+    obtain ⟨hmin, hmax⟩ := IntTy.unsigned_range hs
+    have hM := IntTy.modulus_pos k
+    have e1 := Int.emod_nonneg x (Int.ne_of_gt hM)
+    have e2 := Int.emod_lt_of_pos x hM
+    refine ⟨.int (x % (k.modulus : Int)), by simp [IntTy.fit, hs], ?_, rfl⟩
+    simp only [Val.hasTy, hmin, hmax, decide_eq_true_eq]
+    exact ⟨e1, by omega⟩
+
+theorem mulTerm_denote (ρ : Env) (w : Val) (a b : Atom) :
+    (mulTerm a b).denote ρ w = (a.eval ρ).toInt * (b.eval ρ).toInt := by
+  cases a <;> cases b <;>
+    simp [mulTerm, ITerm.denote, Atom.term_denote, Atom.eval, Int.mul_comm]
+
+/-- An arithmetic primitive on `k` whose exact result is `x`, denoted by `t`,
+meets its result type `{ν:k | ν = resTerm t}` once its obligation holds. -/
+theorem IntTy.arith_sound {k : IntTy} {x : Int} {t : ITerm} {ρ : Env}
+    (ht : ∀ w, t.denote ρ w = x) (hpre : (k.noOverflow t).denote ρ (.int 0)) :
+    ∃ v, k.fit true x = some v ∧ RType.denote ⟨.word k, .eq .vv (k.resTerm t)⟩ ρ v := by
+  have hr : k.signed = true → k.min ≤ x ∧ x ≤ k.max := fun hs => by
+    simp only [IntTy.noOverflow, hs, ite_true, IntTy.rangeP, Pred.denote, ITerm.denote,
+      ht] at hpre
+    exact hpre
+  obtain ⟨v, hv, hty, hval⟩ := IntTy.fit_sound hr
+  refine ⟨v, hv, hty, ?_⟩
+  cases hs : k.signed <;>
+    simp only [Pred.denote, ITerm.denote, IntTy.resTerm, hs, ite_true, Bool.false_eq_true,
+      ite_false, ht] at hval ⊢ <;> exact hval
+
+theorem wbinop_sound {Γ : Ctx} {k : IntTy} {op : BinOp} {a b : Atom} {ρ : Env}
+    (ha : AtomTy Γ a (.word k)) (hb : AtomTy Γ b (.word k)) (hpre : Valid Γ (k.pre op a b))
+    (hρ : Ctx.holds ρ Γ) :
+    ∃ v, k.evalOp true op (a.eval ρ) (b.eval ρ) = some v ∧ (k.resTy op a b).denote ρ v := by
+  obtain ⟨m, hm, hm1, hm2⟩ := Val.hasTy_word.1 (ha.sound hρ)
+  obtain ⟨n, hn, hn1, hn2⟩ := Val.hasTy_word.1 (hb.sound hρ)
+  have hpre' := hpre ρ hρ
+  have ta : ∀ w, a.term.denote ρ w = m := fun w => by rw [Atom.term_denote, hm]; rfl
+  have tb : ∀ w, b.term.denote ρ w = n := fun w => by rw [Atom.term_denote, hn]; rfl
+  cases op with
+  | add =>
+    rw [hm, hn]
+    exact IntTy.arith_sound (fun w => by simp [ITerm.denote, ta, tb]) hpre'
+  | sub =>
+    rw [hm, hn]
+    exact IntTy.arith_sound (fun w => by simp [ITerm.denote, ta, tb]) hpre'
+  | mul =>
+    have tm : ∀ w, (mulTerm a b).denote ρ w = m * n := fun w => by
+      rw [mulTerm_denote, hm, hn]; rfl
+    rw [hm, hn]
+    exact IntTy.arith_sound tm hpre'
+  | div =>
+    have hn0 : n ≠ 0 := by
+      cases hs : k.signed <;>
+        simp only [IntTy.pre, hs, ite_true, Bool.false_eq_true, ite_false, Pred.denote, tb]
+          at hpre' <;> first | exact hpre'.1 | exact hpre'
+    have hnm : ¬ (k.signed = true ∧ m = k.min ∧ n = -1) := by
+      rintro ⟨hs, hmin, hneg⟩
+      simp only [IntTy.pre, hs, ite_true, Pred.denote, ITerm.denote, ta, tb] at hpre'
+      exact hpre'.2 ⟨hmin, hneg⟩
+    have hr : k.signed = true → k.min ≤ m.tdiv n ∧ m.tdiv n ≤ k.max := fun hs => by
+      obtain ⟨h, hh, hmin, hmax⟩ := IntTy.signed_range hs
+      rw [hmin] at hm1 hnm
+      rw [hmax] at hm2
+      rw [hmin, hmax]
+      exact tdiv_range hh hm1 hm2 hn0 (fun ⟨h1, h2⟩ => hnm ⟨hs, h1, h2⟩)
+    obtain ⟨v, hv, hty, _⟩ := IntTy.fit_sound hr
+    refine ⟨v, ?_, hty, trivial⟩
+    rw [hm, hn]
+    simp only [IntTy.evalOp, hn0, ite_false, hnm, hv]
+  | eq =>
+    rw [hm, hn]
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [IntTy.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+  | lt =>
+    rw [hm, hn]
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [IntTy.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+  | le =>
+    rw [hm, hn]
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [IntTy.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+
 /-! ## Slices -/
 
 theorem len_sound {Γ : Ctx} {a : Atom} {ρ : Env} (ha : AtomTy Γ a .slice)
     (hρ : Ctx.holds ρ Γ) :
     ∃ v, (a.eval ρ).length? = some v ∧ RType.denote ⟨.int, .eq .vv a.lenTerm⟩ ρ v := by
-  obtain ⟨xs, hxs⟩ := Val.ty_eq_slice.1 (ha.sound hρ)
+  obtain ⟨xs, hxs⟩ := Val.hasTy_slice.1 (ha.sound hρ)
   refine ⟨.int xs.length, by rw [hxs]; rfl, rfl, ?_⟩
   simp [Pred.denote, ITerm.denote, Atom.lenTerm_denote, hxs]
 
 /-- An index proved in bounds is in bounds: `a[i]` does not go wrong. -/
-theorem index_sound {Γ : Ctx} {a i : Atom} {ρ : Env} (ha : AtomTy Γ a .slice)
-    (hi : AtomTy Γ i .int) (hpre : Valid Γ (inBounds a i)) (hρ : Ctx.holds ρ Γ) :
+theorem index_sound {Γ : Ctx} {a i : Atom} {B : BaseTy} {ρ : Env} (ha : AtomTy Γ a .slice)
+    (hi : AtomTy Γ i B) (hB : B.isNum = true) (hpre : Valid Γ (inBounds a i))
+    (hρ : Ctx.holds ρ Γ) :
     ∃ v, (a.eval ρ).index (i.eval ρ) = some v ∧ (RType.plain .int).denote ρ v := by
-  obtain ⟨xs, hxs⟩ := Val.ty_eq_slice.1 (ha.sound hρ)
-  obtain ⟨n, hn⟩ := Val.ty_eq_int.1 (hi.sound hρ)
+  obtain ⟨xs, hxs⟩ := Val.hasTy_slice.1 (ha.sound hρ)
+  obtain ⟨n, hn⟩ := Val.hasTy_num hB (hi.sound hρ)
   have hb := hpre ρ hρ
   simp only [inBounds, Pred.denote, ITerm.denote, Atom.term_denote, Atom.lenTerm_denote, hxs,
     hn, Val.toInt_int, Val.len_slice] at hb
@@ -216,9 +358,12 @@ theorem ITerm.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
   | .add a b | .sub a b => by
     simp only [ITerm.subst, ITerm.denote]
     rw [ITerm.denote_subst σ ρ v a, ITerm.denote_subst σ ρ v b]
-  | .mulc _ a => by
+  | .mulc _ a | .modc _ a => by
     simp only [ITerm.subst, ITerm.denote]
     rw [ITerm.denote_subst σ ρ v a]
+  | .mul a b => by
+    simp only [ITerm.subst, ITerm.denote]
+    rw [ITerm.denote_subst σ ρ v a, ITerm.denote_subst σ ρ v b]
   | .len x => Atom.lenTerm_denote ρ v (σ x)
   | .lenvv => rfl
 
@@ -340,8 +485,8 @@ theorem call_sound {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {f : FN
 
 /-! ## Index types -/
 
-/-- The conversion of an index `u32 in a` to its base type. -/
-theorem RType.idx_sub {Γ : Ctx} {a : Var} : Sub Γ (RType.idx a) (.plain .int) :=
+/-- The conversion of an index `u32 in a` to its base type `u32`. -/
+theorem RType.idx_sub {Γ : Ctx} {a : Var} : Sub Γ (RType.idx a) (.plain (.word .u32)) :=
   ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩
 
 /-- A derived rule: a variable of type `u32 in a` indexes `a` with no further
@@ -349,7 +494,7 @@ obligation. Its type is the proof. -/
 theorem HasType.index_idx {Δ : Sigs} {Γ : Ctx} {a i : Var}
     (ha : AtomTy Γ (.var a) .slice) (hi : Entry.bind i (RType.idx a) ∈ Γ) :
     HasType Δ Γ (.index (.var a) (.var i)) (.plain .int) :=
-  HasType.index ha (AtomTy.var hi) (fun _ hρ => (Ctx.holds_mem hi hρ).2)
+  HasType.index ha (AtomTy.var hi) rfl (fun _ hρ => (Ctx.holds_mem hi hρ).2)
 
 /-! ## Soundness -/
 
@@ -362,6 +507,7 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
   induction h with
   | atom ha => exact fun hρ => selfTy_sound (ha.sound hρ)
   | binop ha hb hpre => exact fun hρ => Res.inTy_ofOption (binop_sound ha hb hpre hρ)
+  | wbinop ha hb hpre => exact fun hρ => Res.inTy_ofOption (wbinop_sound ha hb hpre hρ)
   | @let_ Γ x e₁ e₂ T₁ T₂ _ hxΓ hx₁ hx₂ _ ih₁ ih₂ =>
     intro ρ hρ
     have h₁ := ih₁ hρ
@@ -379,7 +525,7 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
       exact h₁.elim
   | @ite Γ c e₁ e₂ T hc _ _ ih₁ ih₂ =>
     intro ρ hρ
-    obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
+    obtain ⟨b, hb⟩ := Val.hasTy_bool.1 (hc.sound hρ)
     cases b with
     | true =>
       have hcond : Entry.holds ρ (.cond c.pred) := by
@@ -393,7 +539,7 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
       exact ih₂ ⟨hcond, hρ⟩
   | @guard Γ c eElse rest T hc _ _ ihElse ihRest =>
     intro ρ hρ
-    obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
+    obtain ⟨b, hb⟩ := Val.hasTy_bool.1 (hc.sound hρ)
     cases b with
     | true =>
       have hcond : Entry.holds ρ (.cond c.pred) := by
@@ -424,8 +570,8 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
       exact h₁.elim
   | call hs hnd hargs => exact fun hρ => call_sound hφ hs hnd hargs hρ
   | len ha => exact fun hρ => Res.inTy_ofOption (len_sound ha hρ)
-  | index ha hi hpre => exact fun hρ => Res.inTy_ofOption (index_sound ha hi hpre hρ)
-  | @cast Γ a T _ =>
+  | index ha hi hB hpre => exact fun hρ => Res.inTy_ofOption (index_sound ha hi hB hpre hρ)
+  | @cast Γ a B T _ _ =>
     intro ρ _
     show (castTo T ρ (a.eval ρ)).inTy T ρ
     unfold castTo
@@ -481,7 +627,7 @@ def Expr.castFree : Expr → Bool
   | .guard _ eElse rest => eElse.castFree && rest.castFree
   | .ann e _ => e.castFree
   | .cast _ _ => false
-  | .atom _ | .binop _ _ _ | .call _ _ | .len _ | .index _ _ => true
+  | .atom _ | .binop _ _ _ | .wbinop _ _ _ _ | .call _ _ | .len _ | .index _ _ => true
 
 /-- No function body of `P` has a checked cast. -/
 def Program.castFree (P : Program) : Bool := P.all fun fd => fd.2.body.castFree
@@ -496,6 +642,7 @@ theorem Expr.eval_ne_abort {φ : FEnv} (hφ : φ.NoAbort) :
     ∀ (e : Expr) (ρ : Env), e.castFree = true → e.eval φ ρ ≠ .abort
   | .atom _, _, _ => nofun
   | .binop _ _ _, _, _ => Res.ofOption_ne_abort _
+  | .wbinop _ _ _ _, _, _ => Res.ofOption_ne_abort _
   | .let_ _ e₁ e₂, ρ, hc => by
     simp only [Expr.castFree, Bool.and_eq_true] at hc
     simp only [Expr.eval]

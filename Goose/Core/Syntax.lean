@@ -4,8 +4,11 @@
 The core calculus for Goose's refinement types, modelled on λ_RF from
 Jhala and Vazou, "Refinement Types: A Tutorial" (docs/2010.07763v1.pdf).
 
-* Base types are `int` (mathematical integers, goose-spring's spring.md §8 option (a)),
-  `bool`, and `[]int`, slices of integers.
+* Base types are `int` (the unbounded integers of phase 1, still the type
+  of `len` and of the logic), Goose's fixed-width integers `i8 … i64` and
+  `u8 … u64` (`BaseTy.word`), `bool`, and `[]int`, slices of integers.
+  Integer values are mathematical integers in every type; a fixed-width
+  type's range is part of its meaning (`Val.hasTy`), not of the value.
 * A refinement type `{ν : B | p}` pairs a base type with a predicate `p` of
   quantifier-free linear integer arithmetic, with `len` as an uninterpreted
   measure on slices (QF-UFLIA, as in the tutorial). The value variable `ν`
@@ -24,15 +27,62 @@ abbrev Var := String
 /-- Names of top-level functions. -/
 abbrev FName := String
 
+/-- Goose's fixed-width integer types. -/
+inductive IntTy where
+  | i8 | i16 | i32 | i64
+  | u8 | u16 | u32 | u64
+  deriving DecidableEq, Repr
+
+def IntTy.signed : IntTy → Bool
+  | .i8 | .i16 | .i32 | .i64 => true
+  | .u8 | .u16 | .u32 | .u64 => false
+
+def IntTy.bits : IntTy → Nat
+  | .i8 | .u8 => 8
+  | .i16 | .u16 => 16
+  | .i32 | .u32 => 32
+  | .i64 | .u64 => 64
+
+/-- `2^bits`, as a numeral, so that `omega` and `decide` see a literal. -/
+def IntTy.modulus : IntTy → Nat
+  | .i8 | .u8 => 256
+  | .i16 | .u16 => 65536
+  | .i32 | .u32 => 4294967296
+  | .i64 | .u64 => 18446744073709551616
+
+/-- The smallest value of the type: `-2^(bits-1)`, or `0` if unsigned. -/
+def IntTy.min : IntTy → Int
+  | .i8 => -128
+  | .i16 => -32768
+  | .i32 => -2147483648
+  | .i64 => -9223372036854775808
+  | .u8 | .u16 | .u32 | .u64 => 0
+
+/-- The largest value of the type: `2^(bits-1) - 1`, or `2^bits - 1`. -/
+def IntTy.max : IntTy → Int
+  | .i8 => 127
+  | .i16 => 32767
+  | .i32 => 2147483647
+  | .i64 => 9223372036854775807
+  | .u8 => 255
+  | .u16 => 65535
+  | .u32 => 4294967295
+  | .u64 => 18446744073709551615
+
 inductive BaseTy where
+  /-- the unbounded integers -/
   | int
+  /-- a fixed-width integer type -/
+  | word (k : IntTy)
   | bool
   /-- `[]int`: slices of integers -/
   | slice
   deriving DecidableEq, Repr
 
-/-- Runtime values. Integers are mathematical integers. A slice is its list
-of elements; programs read slices and index them, they do not build them. -/
+/-- Runtime values. Integers are mathematical integers, whatever their type:
+a value of type `u32` is an `Int` between `0` and `2^32 - 1`. A slice is its
+list of elements; programs read slices and index them, they do not build
+them. -/
 inductive Val where
   | int (n : Int)
   | bool (b : Bool)
@@ -52,13 +102,20 @@ inductive ITerm where
   | sub (a b : ITerm)
   /-- multiplication by a constant only, to stay linear -/
   | mulc (k : Int) (a : ITerm)
+  /-- the product of two terms. Only a fixed-width multiplication of two
+  variables produces it; VCs that contain it are outside linear arithmetic. -/
+  | mul (a b : ITerm)
+  /-- `a mod m`, Euclidean (in `[0, m)` for `m > 0`): unsigned arithmetic's
+  wrap-around is `mod 2^n` -/
+  | modc (m : Nat) (a : ITerm)
   /-- `len x`, the measure: the length of the slice variable `x` -/
   | len (x : Var)
   /-- `len ν`: the length of the value variable, read as a slice -/
   | lenvv
   deriving DecidableEq, Repr
 
-/-- Predicates of the refinement logic (QF-LIA plus boolean variables). -/
+/-- Predicates of the refinement logic (QF-LIA, with `mod` by constants,
+plus boolean variables). -/
 inductive Pred where
   | tt
   | ff
@@ -101,8 +158,10 @@ inductive Atom where
   | bool (b : Bool)
   deriving DecidableEq, Repr
 
-/-- Primitive operations on integers. `div` is the one that can fail at run
-time (division by zero); its typing rule carries the obligation `b ≠ 0`. -/
+/-- Primitive operations on integers. On `int`, `div` is the one that can fail
+at run time (division by zero); its typing rule carries the obligation
+`b ≠ 0`. On a signed fixed-width type, `+ - * /` can also overflow, and each
+carries the obligation that its result is in range. -/
 inductive BinOp where
   | add
   | sub
@@ -122,6 +181,9 @@ not an annotation.
 inductive Expr where
   | atom (a : Atom)
   | binop (op : BinOp) (a b : Atom)
+  /-- a primitive on the fixed-width type `k`: unsigned arithmetic wraps,
+  signed arithmetic must not overflow -/
+  | wbinop (k : IntTy) (op : BinOp) (a b : Atom)
   /-- `let x = e₁; e₂` -/
   | let_ (x : Var) (e₁ e₂ : Expr)
   /-- `if c { e₁ } else { e₂ }` -/
@@ -186,6 +248,8 @@ def ITerm.fv : ITerm → List Var
   | .add a b => a.fv ++ b.fv
   | .sub a b => a.fv ++ b.fv
   | .mulc _ a => a.fv
+  | .mul a b => a.fv ++ b.fv
+  | .modc _ a => a.fv
   | .len x => [x]
   | .lenvv => []
 

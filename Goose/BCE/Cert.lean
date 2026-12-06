@@ -20,10 +20,12 @@ This file states the certificate in λG's refinement logic and proves the
 checker sound: if `Check.ok` accepts a certificate, then the check's
 obligation (`0 ≤ i ∧ i < len a` for an index) is valid under every context
 in which the certificate's premises are valid. Some premises the checker
-discharges itself, because λG proves them: `0 ≤ len a`, and the two bounds
-of an index type `u32 in a` that the context binds. The others it reports
-as premises; that the compiler extracted them correctly is not checked
-here (docs/bce-certificates.md).
+discharges itself, because λG proves them: `0 ≤ len a`; the two bounds of
+an index type `u32 in a` that the context binds; and the range of a
+fixed-width integer type (`ax:intrange`, and `ax:idx0` for an unsigned
+one) that the context binds a variable at. The others it reports as
+premises; that the compiler extracted them correctly is not checked here
+(docs/bce-certificates.md).
 
 A base of the analysis is the constant zero, an integer variable, or a
 slice's length. It is one λG term: `0`, `x` or `len a`. The compiler names
@@ -61,12 +63,14 @@ structure Term where
 def Term.iterm (t : Term) : ITerm := .add t.b.term (.const t.off)
 
 /-- Why an edge holds, as the certificate says. `len0` is the axiom
-`0 ≤ len`; `idx0` and `idxb` are an index type's two bounds; `src` is
-any other fact or axiom, named by the string the compiler gave. -/
+`0 ≤ len`; `idx0` and `idxb` are an index type's two bounds; `intrange` is
+a fixed-width integer type's range; `src` is any other fact or axiom, named
+by the string the compiler gave. -/
 inductive Why where
   | len0
   | idx0
   | idxb
+  | intrange
   | src (s : String)
   deriving DecidableEq, Repr
 
@@ -186,18 +190,29 @@ def Check.ok (c : Check) : Bool :=
   | some gs => checkAll gs c.paths
   | none => false
 
-/-- The slice `a` when the entry binds `x : u32 in a`. -/
-def idxArr (x : Var) : Entry → Option Var
-  | .bind y ⟨.int, .and (.le (.const 0) .vv) (.lt .vv (.len a))⟩ => if y = x then some a else none
+/-- The fixed-width type `k` when the entry binds `x` at `k`. -/
+def wordOf (x : Var) : Entry → Option IntTy
+  | .bind y ⟨.word k, _⟩ => if y = x then some k else none
   | _ => none
 
+/-- `Γ` binds `x` at a fixed-width type whose range satisfies `ok`. -/
+def boundWord (Γ : Ctx) (x : Var) (ok : IntTy → Bool) : Bool :=
+  Γ.any fun en => match wordOf x en with
+    | some k => ok k
+    | none => false
+
 /-- Whether λG proves an edge outright under `Γ`, so that it is no premise:
-`0 ≤ len a + w` for `w ≥ 0`, and an index type's bounds, `0 ≤ x` and
-`x ≤ len a - 1`, for a variable `Γ` binds as `x : u32 in a`. -/
+`0 ≤ len a + w` for `w ≥ 0`; an index type's upper bound, `x ≤ len a - 1`,
+for a variable `Γ` binds as `x : u32 in a`; and a fixed-width type's range,
+`0 ≤ x + w` and `x ≤ 0 + w`, for a variable `Γ` binds at a type whose range
+is inside them (the lower bound of an index type, `ax:idx0`, is that of
+`u32`). -/
 def Edge.selfOK (Γ : Ctx) (e : Edge) : Bool :=
   match e.why, e.l, e.r with
   | .len0, .zero, .len _ => decide (0 ≤ e.w)
-  | .idx0, .zero, .var x => decide (0 ≤ e.w) && Γ.any fun en => (idxArr x en).isSome
+  | .idx0, .zero, .var x | .intrange, .zero, .var x =>
+    boundWord Γ x fun k => decide (0 ≤ k.min + e.w)
+  | .intrange, .var x, .zero => boundWord Γ x fun k => decide (k.max ≤ e.w)
   | .idxb, .var x, .len a => decide (-1 ≤ e.w) && Γ.contains (.bind x (RType.idx a))
   | _, _, _ => false
 
@@ -332,17 +347,31 @@ theorem Val.len_nonneg : ∀ (v : Val), 0 ≤ v.len
   | .slice xs => Int.natCast_nonneg xs.length
   | .int _ | .bool _ => Int.le_refl 0
 
-theorem idxArr_eq {x a : Var} {en : Entry} (h : idxArr x en = some a) :
-    en = .bind x (RType.idx a) := by
-  unfold idxArr at h
+theorem wordOf_eq {x : Var} {k : IntTy} {en : Entry} (h : wordOf x en = some k) :
+    ∃ p, en = .bind x ⟨.word k, p⟩ := by
+  unfold wordOf at h
   split at h
   · split at h
     · rename_i hy
       cases h
       subst hy
-      rfl
+      exact ⟨_, rfl⟩
     · cases h
   · cases h
+
+/-- A variable `Γ` binds at a fixed-width type is in that type's range. -/
+theorem boundWord_sound {Γ : Ctx} {x : Var} {ok : IntTy → Bool}
+    (h : boundWord Γ x ok = true) {ρ : Env} (hρ : Ctx.holds ρ Γ) :
+    ∃ k, ok k = true ∧ k.min ≤ (ρ x).toInt ∧ (ρ x).toInt ≤ k.max := by
+  simp only [boundWord, List.any_eq_true] at h
+  obtain ⟨en, hmem, hen⟩ := h
+  split at hen
+  · rename_i k hk
+    obtain ⟨p, rfl⟩ := wordOf_eq hk
+    have hb := (Ctx.holds_mem hmem hρ).1
+    obtain ⟨n, hn, h1, h2⟩ := Val.hasTy_word.1 hb
+    refine ⟨k, hen, ?_, ?_⟩ <;> rw [hn] <;> assumption
+  · cases hen
 
 /-- An edge λG proves outright holds in every environment satisfying `Γ`. -/
 theorem Edge.selfOK_sound {Γ : Ctx} {e : Edge} (h : e.selfOK Γ = true) {ρ : Env}
@@ -355,12 +384,14 @@ theorem Edge.selfOK_sound {Γ : Ctx} {e : Edge} (h : e.selfOK Γ = true) {ρ : E
     have := Val.len_nonneg (ρ a)
     simp only [Base.term, ITerm.denote]
     omega
-  case idx0.zero.var x =>
-    simp only [Bool.and_eq_true, List.any_eq_true, Option.isSome_iff_exists] at h
-    obtain ⟨hw, en, hmem, a, hen⟩ := h
-    have hw : 0 ≤ w := of_decide_eq_true hw
-    have hb := Ctx.holds_mem (idxArr_eq hen ▸ hmem) hρ
-    simp only [Entry.holds, RType.idx, RType.denote, Pred.denote, ITerm.denote] at hb
+  case idx0.zero.var x | intrange.zero.var x =>
+    obtain ⟨k, hk, h1, _⟩ := boundWord_sound h hρ
+    have hk : 0 ≤ k.min + w := of_decide_eq_true hk
+    simp only [Base.term, ITerm.denote]
+    omega
+  case intrange.var.zero x =>
+    obtain ⟨k, hk, _, h2⟩ := boundWord_sound h hρ
+    have hk : k.max ≤ w := of_decide_eq_true hk
     simp only [Base.term, ITerm.denote]
     omega
   case idxb.var.len x a =>
@@ -414,26 +445,27 @@ theorem inBounds_of_obl {Γ : Ctx} {a i : Var} {paths : List Path}
   exact ⟨by omega, by omega⟩
 
 /-- **A certified index is well typed.** If the checker accepts the
-certificate of `a[i]`, and its premises are valid under `Γ`, then
-`Δ; Γ ⊢ a[i] : int`. -/
-theorem index_typed_of_cert {Δ : Sigs} {Γ : Ctx} {a i : Var} {paths : List Path}
-    (ha : AtomTy Γ (.var a) .slice) (hi : AtomTy Γ (.var i) .int)
+certificate of `a[i]`, with `i` of any integer type, and its premises are
+valid under `Γ`, then `Δ; Γ ⊢ a[i] : int`. -/
+theorem index_typed_of_cert {Δ : Sigs} {Γ : Ctx} {a i : Var} {B : BaseTy} {paths : List Path}
+    (ha : AtomTy Γ (.var a) .slice) (hi : AtomTy Γ (.var i) B) (hB : B.isNum = true)
     (hok : (Check.indexOf a i paths).ok = true)
     (hprem : ∀ e ∈ (Check.indexOf a i paths).premises Γ, Valid Γ e.pred) :
     HasType Δ Γ (.index (.var a) (.var i)) (.plain .int) :=
-  HasType.index ha hi (inBounds_of_obl (Check.sound hok hprem))
+  HasType.index ha hi hB (inBounds_of_obl (Check.sound hok hprem))
 
 /-- The cast certificate's terms for `x as u32 in a`. -/
 def Check.castOf (a x : Var) (paths : List Path) : Check :=
   ⟨.cast, [⟨.var x, 0⟩, ⟨.len a, 0⟩], paths⟩
 
 /-- **A certified cast is a subtyping.** If the checker accepts the
-certificate of `x as u32 in a`, the integer `x` already has type `u32 in a`:
-`Γ ⊢ {ν:int | ν = x} <: u32 in a`. -/
+certificate of `x as u32 in a`, the `u32` `x` already has type `u32 in a`:
+`Γ ⊢ {ν:u32 | ν = x} <: u32 in a`. The certificate proves `0 ≤ x < len a`;
+the bound `x < 2^32` is `x`'s type's. -/
 theorem cast_sub_of_cert {Γ : Ctx} {a x : Var} {paths : List Path}
     (hok : (Check.castOf a x paths).ok = true)
     (hprem : ∀ e ∈ (Check.castOf a x paths).premises Γ, Valid Γ e.pred) :
-    Sub Γ (selfTy .int (.var x)) (RType.idx a) := by
+    Sub Γ (selfTy (.word .u32) (.var x)) (RType.idx a) := by
   have hv := Check.sound hok hprem
   refine ⟨rfl, fun ρ v hρ hx => ⟨hx.1, ?_⟩⟩
   have := hv ρ hρ
@@ -446,7 +478,7 @@ theorem cast_sub_of_cert {Γ : Ctx} {a x : Var} {paths : List Path}
 /-- So the checked cast can be replaced by an ascription, which erasure
 removes: `Δ; Γ ⊢ (x : u32 in a) : u32 in a`. -/
 theorem cast_as_ann_of_cert {Δ : Sigs} {Γ : Ctx} {a x : Var} {paths : List Path}
-    (hx : AtomTy Γ (.var x) .int)
+    (hx : AtomTy Γ (.var x) (.word .u32))
     (hok : (Check.castOf a x paths).ok = true)
     (hprem : ∀ e ∈ (Check.castOf a x paths).premises Γ, Valid Γ e.pred) :
     HasType Δ Γ (.ann (.atom (.var x)) (RType.idx a)) (RType.idx a) :=

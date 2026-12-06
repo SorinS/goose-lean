@@ -4,6 +4,7 @@ import Goose.Core.Typing
 import Goose.Core.Soundness
 import Goose.Core.Erasure
 import Goose.Examples
+import Goose.FixedWidth
 import Goose.BCE.Cert
 import Goose.BCE.Parse
 import Goose.BCE.Examples

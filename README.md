@@ -15,14 +15,23 @@ lake build
 ```
 
 With elan installed, Lake fetches the pinned toolchain on first use. The
-build must finish with no errors and no `sorry` warnings. No file uses
+build must finish with no errors and no warnings. No file uses
 `sorry`, `admit`, `axiom` or `native_decide`. `#print axioms` on the
-metatheorems (`soundness`, `progEnv_sat`, `program_soundness`, `erasure`,
-`erased_soundness`, and their cast-free forms) and on the bounds-check
+metatheorems (`soundness`, `progEnv_sat`, `program_soundness`,
+`eval_erase_of_eval`, `progEnv_refines`, `erasure`, `erased_soundness`,
+`release_eq_debug`, and the cast-free forms) and on the bounds-check
 certificate checker's (`chain_sound`, `Check.sound`, `index_typed_of_cert`,
 `cast_sub_of_cert`, `cast_as_ann_of_cert`) reports only `propext` and
 `Quot.sound`. The examples also use `Classical.choice`, through `omega` and
 `simp`.
+
+`bv_decide` is used in examples only: one declaration invokes it,
+`bvOddMul` in `Goose/FixedWidth.lean`, and two more depend on it,
+`oddMul_vc` and `oddMul_typed`. On this toolchain (v4.36.0) `#print axioms`
+on them lists a per-proof auxiliary axiom,
+`Goose.FixedWidth.bvOddMul._native.bv_decide.ax_1_5`, rather than
+`Lean.ofReduceBool`; it is how the result of the compiled LRAT proof
+checker is trusted. No metatheorem depends on it.
 
 `lake build` also builds `bcecheck`, which checks the bounds-check
 certificates the goose compiler writes:
@@ -42,6 +51,7 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
 | `Goose/Core/Soundness.lean` | frame, substitution and call lemmas, then type soundness |
 | `Goose/Core/Erasure.lean` | the erased language, `erase`, and the erasure theorems |
 | `Goose/Examples.lean` | the tutorial's page-7 VCs, then the same program over a real slice; `guard`; functions; index types and casts; all checked |
+| `Goose/FixedWidth.lean` | fixed-width integers: a signed sum typed only with a precondition, the two builds, unsigned wrap-around, `bv_decide` on a nonlinear VC, the upper bound of `u32 in a` |
 | `Goose/BCE/Cert.lean` | bounds-check certificates in λG's logic, the checker `Check.ok`, and its soundness |
 | `Goose/BCE/Parse.lean` | reading the compiler's certificate file |
 | `Goose/BCE/Examples.lean` | three certificates checked by `decide`, and the typings they give |
@@ -50,22 +60,34 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
 
 ### λG
 
-- **Base types:** `int`, which is the mathematical integers (the spec's §8,
-  option (a)), `bool`, and `[]int`, slices of integers (`BaseTy.slice`). A
-  slice value is its list of elements (`Val.slice : List Int → Val`).
+- **Base types:** `int`, the unbounded integers; Goose's fixed-width
+  integers `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
+  (`BaseTy.word k`, with `k : IntTy`); `bool`; and `[]int`, slices of
+  integers (`BaseTy.slice`). An integer value is a mathematical integer in
+  every type (`Val.int : Int → Val`); a fixed-width type's range is part of
+  what the type means: `v ∈ ⟦{ν:k | p}⟧` requires `k.min ≤ v ≤ k.max`
+  (`Val.hasTy`). So `x : u32` puts `0 ≤ x ≤ 2^32 - 1` into every VC, with no
+  extra hypothesis. `int` stays as the type of `len` and of phase 1's
+  programs: Goose has no unbounded integers, but the model's slices have
+  no maximum length, so `len a` has no width. A slice value is its list of
+  elements (`Val.slice : List Int → Val`).
 - **Refinement types:** `{ν : B | p}`, the structure `RType`. The value
   variable `ν` has its own constructors (`ITerm.vv`, `Pred.bvv`), so a type
   binds nothing and needs no substitution.
-- **Predicates:** linear integer arithmetic and booleans, with `len` as an
-  uninterpreted measure on slices (QF-UFLIA, as in the tutorial). `ITerm`
+- **Predicates:** linear integer arithmetic with `mod` by a constant, one
+  nonlinear term (`mul`), and booleans, with `len` as an uninterpreted
+  measure on slices (QF-UFLIA, as in the tutorial, without `mul`). `ITerm`
   has constants, variables, `ν`, `+`, `-`, multiplication by a constant,
-  `len x` for a slice variable `x`, and `len ν`.
+  `t mod m` for a constant `m` (`modc`: unsigned wrap-around is `mod 2^n`),
+  the product of two terms (`mul`, which only a fixed-width product of two
+  variables produces; VCs with it are outside linear arithmetic), `len x`
+  for a slice variable `x`, and `len ν`.
   `Pred` has `true`, `false`, boolean variables, `=`, `<`, `≤`, `∧`, `∨` and
   `¬`, with derived `↔`, `≥` and `>`. `Pred.denote ρ v p` is a Lean `Prop`,
   and `Pred.decDenote` decides it.
 - **Expressions:** these are in A-normal form, as in λ_RF. An atom is a
-  variable or a literal. The forms are `atom`, `binop` (`+ - * /`, `= < ≤`),
-  `let`, `if`, `guard c else e; rest`, the ascription `e : T`, `call` of
+  variable or a literal. The forms are `atom`, `binop` (`+ - * /`, `= < ≤`
+  on `int`), `wbinop k` (the same on the fixed-width type `k`), `let`, `if`, `guard c else e; rest`, the ascription `e : T`, `call` of
   a top-level function, the slice operations `len a` and `a[i]`, and the
   checked cast `a as T`.
   Slices are read-only and enter a program only through variables and
@@ -82,13 +104,22 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
   (`.wrong`). A program aborts only at a failed checked cast `a as T`: a
   defined outcome, which the program asked for. It goes wrong on a
   primitive applied to the wrong kind of value, division by zero, an index
-  out of bounds (`i < 0` or `len a ≤ i`), an unknown function, a wrong
+  out of bounds (`i < 0` or `len a ≤ i`), a signed fixed-width result out
+  of range (signed overflow, and `MIN / -1`), an unknown function, a wrong
   arity, and a failed annotation check. It is the *checked* semantics: an
   ascription and each function's parameter and result refinements are
   tested at run time. `UExpr.eval`, on erased terms, tests no annotation,
   but it keeps the casts. Like division by zero, an out-of-bounds index is
   a trap in both languages (`Val.index` is shared), not an annotation, so
   erasure keeps it.
+- **Fixed-width arithmetic** follows Goose's reference ("Overflow"):
+  unsigned `+ - *` wrap modulo `2^n` in every build; signed overflow aborts
+  in a debug build and wraps in a release build; division by zero and
+  `MIN / -1` abort in every build (λG models the last at every signed
+  width; no theorem depends on it, since typing rules it out). The checked
+  semantics is the debug build: a signed result out of range goes wrong.
+  The erased semantics is the release build: it wraps (`IntTy.fit`,
+  `IntTy.wrap`). Division truncates toward zero (`Int.tdiv`).
 
 ### Typing (`HasType Δ Γ e T`, read Δ; Γ ⊢ e : T)
 
@@ -101,16 +132,31 @@ function signatures.
 - Primitives give exact refinements, such as `x + y : {ν | ν = x + y}`
   and `x < y : {ν:bool | ν ↔ x < y}`. Division carries the obligation
   `Γ ⊨ b ≠ 0`.
+- Fixed-width primitives (`HasType.wbinop`) take two operands of the same
+  type `k` and follow the spec's §8. **Signed** (option (a)): `x + y`,
+  `x - y` and `x * y` carry the obligation `Γ ⊨ MIN ≤ r ≤ MAX` for the
+  exact result `r`, and their type is exact, `{ν:k | ν = x + y}`. Division
+  carries `b ≠ 0 ∧ ¬(a = MIN ∧ b = -1)`. A program then type-checks only
+  where no signed operation overflows. **Unsigned** (option (b)): no
+  obligation but `b ≠ 0` for division; the result is the wrapped value,
+  `{ν:k | ν = (x + y) mod 2^n}`, so refinements mean what the machine
+  computes. A product with a literal stays linear (`mulc`); a product of
+  two variables is `mul`. A literal has every fixed-width type whose range
+  it is in (`AtomTy.word`).
 - `len a : {ν:int | ν = len a}`. Indexing carries the obligation
-  `Γ ⊨ 0 ≤ i ∧ i < len a` (`inBounds a i`), and `a[i]` has type `int`: the
-  logic says nothing about a slice's elements.
+  `Γ ⊨ 0 ≤ i ∧ i < len a` (`inBounds a i`), the index may have any integer
+  type, and `a[i]` has type `int`: the logic says nothing about a slice's
+  elements.
 - Goose's index type `u32 in a` is `RType.idx a`, the refinement
-  `{ν:int | 0 ≤ ν ∧ ν < len a}`. Its conversion to `int` is subsumption
+  `{ν:u32 | 0 ≤ ν ∧ ν < len a}`. Its base type gives it the upper bound
+  `ν < 2^32` as well. Its conversion to its plain type `u32` is subsumption
   (`RType.idx_sub`), and `HasType.index_idx` is the derived rule: a
   variable of type `u32 in a` indexes `a` with no further obligation.
 - The checked cast `a as T` has type `T`, with no obligation: it is tested
-  at run time. It casts only the refinement (`a` must have `T`'s base
-  type).
+  at run time. It casts the refinement and, between integer types, the
+  range: `a` must have `T`'s base type or both must be integer types. The
+  test is `v ∈ ⟦T⟧`, range included, so `n as u32 in a` checks
+  `0 ≤ n < len a` and `n < 2^32`.
 - `let x = e₁; e₂`: `x` is fresh for `Γ` and does not occur in `e₁`'s
   type or in the result type.
 - `if c` types its branches under the path conditions `c` and `¬c`.
@@ -135,10 +181,24 @@ function signatures.
   the SMT solver's part, and the metatheory holds for any sound decision
   procedure. In the examples, `omega` discharges the QF-LIA verification
   conditions with kernel-checked proofs.
-- **Mathematical integers.** This is the spec's §8, option (a). Programs
-  compute on `Int`, which never overflows. Each signed operation's
-  obligation that its result fits its width is left to phase 2. So `u32 in
-  a` has no upper bound of its own yet: `len a` bounds it.
+- **Fixed-width integers as ranges of `Int`.** An integer value is an
+  `Int` in every type, and the type carries the width and signedness
+  (`BaseTy.word k`); its range is part of the type's meaning. This keeps
+  the logic over `Int`, so VCs stay QF-LIA (with `mod` by constants) and
+  `omega` decides them; a cast between integer types is a range test, not
+  a change of representation; and the operation, not the value, knows its
+  width (`wbinop k`), as in an elaborated Goose AST. Signed arithmetic is
+  the spec's §8 option (a): mathematical results with an obligation, so
+  a well-typed program has no signed overflow. Unsigned arithmetic is
+  option (b), modelled as `mod 2^n` on `Int`, which is what `BitVec n`
+  computes: a VC that is linear is decided by `omega`; one that is not
+  (a product of two variables) can be moved to `BitVec n` and decided by
+  `bv_decide`, as `oddMul_vc` does. Values as `BitVec` would make every
+  VC a bit-vector one, signed ones included, which option (a) avoids.
+- **Two builds, two evaluators.** The checked semantics traps on signed
+  overflow (the debug build); the erased one wraps (the release build).
+  Erasure already relates the two, so the theorem that they never differ
+  in a well-typed program is `erasure` itself (`release_eq_debug`).
 - **Aborts are an outcome, not an error.** Soundness rules out going wrong,
   not aborting, so a cast is the one way a well-typed program may stop
   early. Programs without casts (`Expr.castFree`, `Program.castFree`, a
@@ -184,7 +244,8 @@ The core theorems:
   `(e.eval φ ρ).inTy T ρ`. It evaluates to some `v ∈ ⟦T⟧ρ`, so `v` has
   `T`'s base type and satisfies its refinement, or it aborts at a failed
   checked cast. No primitive goes wrong, no division by zero occurs, no
-  index is out of bounds, and no check fails.
+  signed operation overflows, no index is out of bounds, and no check
+  fails.
 - `progEnv_sat`: the functions of a well-typed program (`ProgOK`) meet
   their signatures (`FSat`): they return a value of the result type, or
   abort.
@@ -202,6 +263,14 @@ The core theorems:
   evaluation are equal. No check that erasure removes could have failed.
   Erasure removes only proved checks: ascriptions and signatures go, casts
   stay.
+- `release_eq_debug`: `erasure`, read for overflow. The erased program is
+  the release build, in which signed arithmetic wraps; the checked one
+  traps on signed overflow, as the debug build aborts. In a well-typed
+  program they agree, so no signed operation overflows and the two builds
+  never differ. It rests on `IntTy.evalOp_unchecked`: a fixed-width
+  primitive that does not go wrong in the checked semantics gives the same
+  result unchecked. `wbinop_sound` is the soundness case, with
+  `tdiv_range` (signed division stays in range except at `MIN / -1`).
 - `erased_soundness`: the erased program, the one that is compiled, does
   not go wrong: it evaluates to a value of the refined type, or aborts at
   a cast. `erased_soundness_castFree`: with no cast, it evaluates to a
@@ -255,6 +324,30 @@ The worked examples (`Examples.lean`):
   `example`s on `[1, 2, 3]`: `at(s, 1) = 2`, and `at(s, 5)` aborts, in
   the checked and in the erased program alike.
 
+Fixed-width integers (`FixedWidth.lean`):
+
+- `sum_typed`: `a + b` on `i32` type-checks with
+  `a, b : {ν:i32 | 0 ≤ ν < 2^30}`. `sum_rejected`: with `a, b : i32`, it
+  has no type at all, by soundness at `a = b = MAX`, where the checked
+  semantics goes wrong. Two `example`s show the builds differ there: the
+  checked (debug) semantics goes wrong, the erased (release) program
+  returns `-2`. `sum_release`: for the typed sum they agree
+  (`release_eq_debug`).
+- `incSat_typed`: `guard x < MAX else { x }; x + 1` is well typed with
+  `x : i32` unrefined: the guard proves the obligation.
+- `isMax_typed`: with `x : {ν:u32 | ν = 2^32 - 1}`,
+  `let y = x + 1; y == 0` has type `{ν:bool | ν}`: the refinement is about
+  the wrapped value. An `example` runs it.
+- `mix_typed`: a hash step, `h * 16777619` on `u32`, keeps `h` odd. Its VC
+  is linear with `mod`, and `omega` decides it.
+- `oddMul_typed`: the product of two odd `u32` variables is odd. The VC is
+  nonlinear; `bvOddMul` decides it over `BitVec 32` with `bv_decide`, and
+  `oddMul_vc` carries it back to `Int`. These three are the only uses of
+  `bv_decide`.
+- `idx_lt_pow32`: a value of `u32 in a` is below `2^32`, whatever `len a`.
+  `cast_pow32_aborts`: `2^32 as u32 in a` aborts in every environment, in
+  the checked and the erased program.
+
 The bounds-check certificates (`Goose/BCE/Cert.lean`,
 docs/bce-certificates.md):
 
@@ -270,6 +363,11 @@ docs/bce-certificates.md):
 - `forIndex_typed`, `idxIndex_typed` (`Goose/BCE/Examples.lean`): a `for`
   header's certificate types `a[i]` under the header's conditions; an
   index type's certificate has no premises left (`idx_cert_premises`).
+- `u8Index_typed`, `huffman_obl`: the compiler's `ax:intrange` edges are
+  discharged from a binding at a fixed-width type. The certificate the
+  compiler writes for `samples/12_huffman.goose:39` (a `u8` into a
+  256-element array) has no premise left given `c : u8`
+  (`huffmanCert_premises`).
 
 ## Phase 2
 
@@ -279,12 +377,14 @@ In the suggested order:
    `len` is an uninterpreted measure in the logic, indexing carries
    `0 ≤ i ∧ i < len a`, and the page-7 example is a real one. Slices are
    `[]int` and read-only for now.
-2. **Goose index types `u32 in a`**, as the refinement
-   `{x | 0 ≤ x ∧ x < a.len}` with the implicit conversion to the base
-   type. Also the checked cast `x as T`, whose run-time check stays after
-   erasure. Soundness then allows "aborts at a cast" as an outcome, and
-   erasure removes only proved checks. Done. The cast takes an atom and
-   casts only the refinement; the `u32` bound waits for item 5.
+2. **Goose index types `u32 in a`.** Done. They became the refinement
+   `{x | 0 ≤ x ∧ x < a.len}`, with the implicit conversion to the base
+   type, and the checked cast `x as T` arrived with them, its run-time
+   check kept by erasure. Soundness then allowed "aborts at a cast" as an
+   outcome, and erasure removed only proved checks. The cast took an atom
+   and cast only the refinement, and `u32 in a` had no upper bound of its
+   own; item 5 gave it one, `< 2^32`, from its base type `u32`, and the
+   cast now tests it.
 3. **A per-build checker for bounds-check elimination.** The goose
    compiler reports what it eliminated (`--bce-lines`); it would also emit
    why, as the facts it used. A checker derived from the erasure theorem
@@ -302,9 +402,11 @@ In the suggested order:
    arithmetic is no longer trusted. What is not is the premises: that each
    fact (a condition, a `for` header, an assignment, a join, an inferred
    invariant, the aliasing behind each generation) holds where the check
-   is. λG discharges `0 ≤ len a` and an index type's bounds; the rest is
-   the compiler's premise extraction, trusted today. Relating it to λG's
-   typing needs loops, mutation and fixed-width integers (items 5 and 7).
+   is. λG discharges `0 ≤ len a`, and, given the variable's type, an
+   index type's bounds and an integer type's range (`ax:intrange`, since
+   item 5); `bcecheck` has no types, so it discharges only the first. The
+   rest is the compiler's premise extraction, trusted today. Relating it
+   to λG's typing needs loops and mutation (item 7).
    docs/bce-certificates.md has the details.
 4. **Proved optimization hints for the C compiler, starting with `noalias`
    for slices.** Goose's rules on references, slices and resizes imply
@@ -316,7 +418,16 @@ In the suggested order:
    first: `noalias` for slices.
 5. **Fixed-width integers and overflow obligations.** Signed operations
    gain the VC `MIN ≤ result ≤ MAX` (option (a)). Unsigned ones use
-   wrapping semantics, decided by `bv_decide` (option (b)).
+   wrapping semantics, decided by `bv_decide` (option (b)). Done, for
+   `i8 … i64` and `u8 … u64` with `+ - * /` and comparisons. Unsigned
+   values are `Int`s modulo `2^n`, so their VCs are decided by `omega`
+   when linear and by `bv_decide` over `BitVec n` otherwise; the move to
+   `BitVec` is done by hand per VC (`oddMul_vc`), not by a general
+   translation. `release_eq_debug` shows the release and debug builds
+   never differ in a well-typed program. Not modelled: bitwise operations
+   (`& | ^ << >>`), `%`, unary negation, conversions other than the
+   checked cast (`as!`, truncation), and `len` with a width (slices have
+   no maximum length, so `ax:lenmax` stays a premise).
 6. **Enums with variant tests** (`s is Rect`) as path conditions, and
    `match` narrowing.
 7. **References,** with strong updates or a read-only discipline, the

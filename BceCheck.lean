@@ -13,7 +13,10 @@ It reports, per kind, how many removals it accepted (their derivation is
 valid: `Check.sound`), rejected, and found unexplained (the compiler
 recorded no derivation), and which premises the accepted ones rest on: the
 ones λG discharges itself (`0 ≤ len`) and, by class, the ones it takes
-from the compiler. With `-v` it lists every record. Exit code 1 if any
+from the compiler. λG also discharges an integer type's range
+(`ax:intrange`, `ax:idx0`) and an index type's bound (`ax:idxb`) given the
+variable's type, but a certificate does not carry types and `bcecheck`
+checks with an empty context, so here those count as premises. With `-v` it lists every record. Exit code 1 if any
 record is rejected or unreadable.
 -/
 

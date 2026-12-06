@@ -12,7 +12,8 @@ import Goose.Core.Syntax
   that is a defined outcome, which the program asked for. It goes wrong on
   a primitive applied to the wrong kind of value, division by zero, an
   index out of bounds, a call of an unknown function or with the wrong
-  number of arguments, or a failed run-time check of an annotation.
+  number of arguments, a signed fixed-width result out of range, or a
+  failed run-time check of an annotation.
 * This is the *checked* semantics: every annotation is checked when it is
   reached (ascriptions, and each function's parameter and result
   refinements). Erasure (Goose/Core/Erasure.lean) removes the checks.
@@ -34,10 +35,20 @@ theorem Env.set_other (ρ : Env) {x y : Var} (v : Val) (h : y ≠ x) : ρ.set x 
 
 /-! ## Values -/
 
-def Val.ty : Val → BaseTy
-  | .int _ => .int
-  | .bool _ => .bool
-  | .slice _ => .slice
+/-- Whether `v` is a value of base type `B`. An integer is an `int` whatever
+it is, and a value of a fixed-width type when it is in the type's range, so
+`x : u32` gives `0 ≤ x ≤ 2^32 - 1` in every verification condition. -/
+def Val.hasTy : Val → BaseTy → Bool
+  | .int _, .int => true
+  | .int n, .word k => decide (k.min ≤ n ∧ n ≤ k.max)
+  | .bool _, .bool => true
+  | .slice _, .slice => true
+  | _, _ => false
+
+/-- The numeric base types: `int` and the fixed-width integers. -/
+def BaseTy.isNum : BaseTy → Bool
+  | .int | .word _ => true
+  | .bool | .slice => false
 
 /-- The integer a value stands for in the logic. A boolean reads as `0`; the
 logic is unsorted, and well-typed programs never read a boolean as an
@@ -60,23 +71,32 @@ def Val.len : Val → Int
   | .int _ => 0
   | .bool _ => 0
 
-@[simp] theorem Val.ty_int (n : Int) : (Val.int n).ty = .int := rfl
-@[simp] theorem Val.ty_bool (b : Bool) : (Val.bool b).ty = .bool := rfl
 @[simp] theorem Val.toInt_int (n : Int) : (Val.int n).toInt = n := rfl
 @[simp] theorem Val.toInt_bool (b : Bool) : (Val.bool b).toInt = 0 := rfl
 @[simp] theorem Val.toBool_bool (b : Bool) : (Val.bool b).toBool = b := rfl
 @[simp] theorem Val.toBool_int (n : Int) : (Val.int n).toBool = false := rfl
-@[simp] theorem Val.ty_slice (xs : List Int) : (Val.slice xs).ty = .slice := rfl
 @[simp] theorem Val.len_slice (xs : List Int) : (Val.slice xs).len = xs.length := rfl
 
-theorem Val.ty_eq_int {v : Val} : v.ty = .int ↔ ∃ n, v = .int n := by
-  cases v <;> simp [Val.ty]
+theorem Val.hasTy_int {v : Val} : v.hasTy .int = true ↔ ∃ n, v = .int n := by
+  cases v <;> simp [Val.hasTy]
 
-theorem Val.ty_eq_bool {v : Val} : v.ty = .bool ↔ ∃ b, v = .bool b := by
-  cases v <;> simp [Val.ty]
+theorem Val.hasTy_word {v : Val} {k : IntTy} :
+    v.hasTy (.word k) = true ↔ ∃ n, v = .int n ∧ k.min ≤ n ∧ n ≤ k.max := by
+  cases v <;> simp [Val.hasTy]
 
-theorem Val.ty_eq_slice {v : Val} : v.ty = .slice ↔ ∃ xs, v = .slice xs := by
-  cases v <;> simp [Val.ty]
+theorem Val.hasTy_bool {v : Val} : v.hasTy .bool = true ↔ ∃ b, v = .bool b := by
+  cases v <;> simp [Val.hasTy]
+
+theorem Val.hasTy_slice {v : Val} : v.hasTy .slice = true ↔ ∃ xs, v = .slice xs := by
+  cases v <;> simp [Val.hasTy]
+
+/-- A value of a numeric type is an integer. -/
+theorem Val.hasTy_num {v : Val} {B : BaseTy} (hB : B.isNum = true) (h : v.hasTy B = true) :
+    ∃ n, v = .int n := by
+  cases B with
+  | int => exact Val.hasTy_int.1 h
+  | word k => obtain ⟨n, hn, _⟩ := Val.hasTy_word.1 h; exact ⟨n, hn⟩
+  | bool | slice => cases hB
 
 /-! ## Denotation of the refinement logic -/
 
@@ -89,6 +109,8 @@ def ITerm.denote (ρ : Env) (v : Val) : ITerm → Int
   | .add a b => a.denote ρ v + b.denote ρ v
   | .sub a b => a.denote ρ v - b.denote ρ v
   | .mulc k a => k * a.denote ρ v
+  | .mul a b => a.denote ρ v * b.denote ρ v
+  | .modc m a => a.denote ρ v % (m : Int)
   | .len x => (ρ x).len
   | .lenvv => v.len
 
@@ -132,9 +154,10 @@ theorem Pred.denote_iff {ρ : Env} {v : Val} {p q : Pred} :
 @[simp] theorem Pred.denote_gt {ρ : Env} {v : Val} {a b : ITerm} :
     (Pred.gt a b).denote ρ v ↔ b.denote ρ v < a.denote ρ v := Iff.rfl
 
-/-- `v ∈ ⟦{ν : B | p}⟧ρ`: `v` has base type `B` and satisfies `p`. -/
+/-- `v ∈ ⟦{ν : B | p}⟧ρ`: `v` has base type `B` (for a fixed-width type, it
+is in range) and satisfies `p`. -/
 def RType.denote (T : RType) (ρ : Env) (v : Val) : Prop :=
-  v.ty = T.base ∧ T.pred.denote ρ v
+  v.hasTy T.base = true ∧ T.pred.denote ρ v
 
 instance (T : RType) (ρ : Env) (v : Val) : Decidable (T.denote ρ v) :=
   inferInstanceAs (Decidable (_ ∧ _))
@@ -172,6 +195,51 @@ def BinOp.eval : BinOp → Val → Val → Option Val
   | .sub, .int a, .int b => some (.int (a - b))
   | .mul, .int a, .int b => some (.int (a * b))
   | .div, .int a, .int b => if b = 0 then none else some (.int (a.tdiv b))
+  | .eq, .int a, .int b => some (.bool (decide (a = b)))
+  | .lt, .int a, .int b => some (.bool (decide (a < b)))
+  | .le, .int a, .int b => some (.bool (decide (a ≤ b)))
+  | _, _, _ => none
+
+/-! ### Fixed-width arithmetic
+
+Goose's unsigned arithmetic wraps modulo `2^n` in every build. Signed
+overflow aborts in a debug build and wraps in a release build; division by
+zero and `MIN / -1` abort in every build (reference.md, "Overflow").
+
+λG has the two builds as two evaluators. The checked semantics (`Expr.eval`)
+is the debug build: a signed result out of range goes wrong, as division
+by zero does, so the typing rules have to prove it in range. The erased
+semantics (`UExpr.eval`, Goose/Core/Erasure.lean) is the release build, the
+one that is shipped: signed arithmetic wraps. Wherever the checked
+operation does not go wrong the two agree (`IntTy.evalOp_unchecked`), so
+in a well-typed program they never differ (`erasure`). -/
+
+/-- Wrap-around to the type's range: `x mod 2^n` for an unsigned type, and
+for a signed one the value in `[MIN, MAX]` congruent to `x` mod `2^n`. -/
+def IntTy.wrap (k : IntTy) (x : Int) : Int :=
+  if k.signed then (x - k.min) % (k.modulus : Int) + k.min else x % (k.modulus : Int)
+
+/-- What the machine gives for an arithmetic result whose exact value is `x`.
+Unsigned: `x mod 2^n`. Signed and in range: `x`. Signed and out of range:
+going wrong in the checked (debug) semantics, the wrapped value in the
+unchecked (release) one. -/
+def IntTy.fit (checked : Bool) (k : IntTy) (x : Int) : Option Val :=
+  if k.signed then
+    if k.min ≤ x ∧ x ≤ k.max then some (.int x)
+    else if checked then none else some (.int (k.wrap x))
+  else some (.int (x % (k.modulus : Int)))
+
+/-- A primitive on the fixed-width type `k`. Division truncates toward zero
+and fails on a zero divisor and, signed, on `MIN / -1`, in both builds.
+Comparisons are those of the integers. -/
+def IntTy.evalOp (checked : Bool) (k : IntTy) : BinOp → Val → Val → Option Val
+  | .add, .int a, .int b => k.fit checked (a + b)
+  | .sub, .int a, .int b => k.fit checked (a - b)
+  | .mul, .int a, .int b => k.fit checked (a * b)
+  | .div, .int a, .int b =>
+    if b = 0 then none
+    else if k.signed ∧ a = k.min ∧ b = -1 then none
+    else k.fit checked (a.tdiv b)
   | .eq, .int a, .int b => some (.bool (decide (a = b)))
   | .lt, .int a, .int b => some (.bool (decide (a < b)))
   | .le, .int a, .int b => some (.bool (decide (a ≤ b)))
@@ -236,6 +304,7 @@ def castTo (T : RType) (ρ : Env) (v : Val) : Res :=
 def Expr.eval (φ : FEnv) (ρ : Env) : Expr → Res
   | .atom a => .val (a.eval ρ)
   | .binop op a b => .ofOption (op.eval (a.eval ρ) (b.eval ρ))
+  | .wbinop k op a b => .ofOption (k.evalOp true op (a.eval ρ) (b.eval ρ))
   | .let_ x e₁ e₂ =>
     match e₁.eval φ ρ with
     | .val v => e₂.eval φ (ρ.set x v)

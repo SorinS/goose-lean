@@ -37,6 +37,7 @@ def parseWhy (s : String) : Why :=
   if s == "ax:len0" then .len0
   else if s == "ax:idx0" then .idx0
   else if s == "ax:idxb" then .idxb
+  else if s == "ax:intrange" then .intrange
   else .src s
 
 def parseKind : String → Option Kind
@@ -134,6 +135,7 @@ def Why.cls : Why → String
   | .len0 => "ax:len0"
   | .idx0 => "ax:idx0"
   | .idxb => "ax:idxb"
+  | .intrange => "ax:intrange"
   | .src s => ((s.splitOn "@").headD s)
 
 end Goose.BCE

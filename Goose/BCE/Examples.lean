@@ -14,6 +14,12 @@ and what they give in λG's typing.
    left (`idx_cert_premises`).
 3. A contradiction: the facts `n ≤ 5` and `n ≥ 21` form a negative cycle,
    so the check is in code that cannot run, and any obligation holds.
+4. A fixed-width index: `i : u8` into a slice of at least 256 elements. The
+   compiler's `ax:intrange` edges, `0 ≤ i` and `i ≤ 255`, are discharged by
+   λG from the binding; only the length's premise is left
+   (`u8_cert_premises`). And a record as the compiler writes it
+   (`samples/12_huffman.goose:39`, a `u8` into a 256-element array), which
+   given the binding has no premise left (`huffmanCert_premises`).
 -/
 
 namespace Goose.BCE.Examples
@@ -55,7 +61,7 @@ theorem forCert_premises :
 theorem forIndex_typed :
     HasType (fun _ => none) forCtx (.index (.var "a") (.var "i")) (.plain .int) :=
   index_typed_of_cert (AtomTy.var (T := .plain .slice) (by simp [forCtx]))
-    (AtomTy.var (T := .plain .int) (by simp [forCtx])) forCert_ok forCert_premises
+    (AtomTy.var (T := .plain .int) (by simp [forCtx])) rfl forCert_ok forCert_premises
 
 /-! ## 2. An index type -/
 
@@ -76,7 +82,7 @@ theorem idx_cert_premises : idxCert.premises idxCtx = [] := by decide
 theorem idxIndex_typed :
     HasType (fun _ => none) idxCtx (.index (.var "a") (.var "i")) (.plain .int) :=
   index_typed_of_cert (AtomTy.var (T := .plain .slice) (by simp [idxCtx]))
-    (AtomTy.var (T := RType.idx "a") (by simp [idxCtx])) idxCert_ok
+    (AtomTy.var (T := RType.idx "a") (by simp [idxCtx])) rfl idxCert_ok
     (fun e he => by
       have h : e ∈ idxCert.premises idxCtx := he
       rw [idx_cert_premises] at h
@@ -103,5 +109,70 @@ example : (Check.indexOf "a" "j"
     [.contra [⟨.var "n", .zero, 5, .src "x"⟩, ⟨.zero, .var "n", -5, .src "y"⟩],
      .contra [⟨.var "n", .zero, 5, .src "x"⟩, ⟨.zero, .var "n", -5, .src "y"⟩]]).ok = false := by
   decide
+
+/-! ## 4. A fixed-width integer's range -/
+
+/-- `i : u8` and `a : {ν:[]int | 256 ≤ len ν}`. -/
+def u8Ctx : Ctx :=
+  [.bind "i" (.plain (.word .u8)), .bind "a" ⟨.slice, .le (.const 256) .lenvv⟩]
+
+/-- `0 ≤ i` from `u8`'s range; `i ≤ 255 ≤ len a - 1` from `u8`'s range and
+the length. -/
+def u8Cert : Check :=
+  Check.indexOf "a" "i"
+    [.chain [⟨.zero, .var "i", 0, .intrange⟩],
+     .chain [⟨.var "i", .zero, 255, .intrange⟩, ⟨.zero, .len "a", -256, .src "entry@1"⟩]]
+
+theorem u8Cert_ok : u8Cert.ok = true := by decide
+
+/-- λG discharges both `ax:intrange` edges from `i : u8`: the one premise
+left is the length's. -/
+theorem u8_cert_premises :
+    u8Cert.premises u8Ctx = [⟨.zero, .len "a", -256, .src "entry@1"⟩] := by decide
+
+theorem u8Index_typed :
+    HasType (fun _ => none) u8Ctx (.index (.var "a") (.var "i")) (.plain .int) :=
+  index_typed_of_cert (AtomTy.var (T := ⟨.slice, .le (.const 256) .lenvv⟩) (by simp [u8Ctx]))
+    (AtomTy.var (T := .plain (.word .u8)) (by simp [u8Ctx])) rfl u8Cert_ok
+    (fun e he => by
+      have h : e ∈ u8Cert.premises u8Ctx := he
+      rw [u8_cert_premises, List.mem_singleton] at h
+      subst h
+      intro ρ hρ
+      simp only [u8Ctx, Ctx.holds, Entry.holds, RType.denote, Pred.denote, ITerm.denote] at hρ
+      have := hρ.2.1.2
+      simp only [Edge.pred, Pred.denote, ITerm.denote, Base.term]
+      omega)
+
+/-- `samples/12_huffman.goose:39`: `counts[c]` with `c : u8` and `counts` of
+fixed length 256, as `goose --bce-cert` writes it:
+```
+C 1 index 12_huffman.goose:39 main
+T v:c.0#0 0
+T 0 256
+P
+E 0 v:c.0#0 0 ax:intrange
+P
+E v:c.0#0 0 255 ax:intrange
+```
+-/
+def huffmanCert : Check :=
+  ⟨.index, [⟨.var "c.0#0", 0⟩, ⟨.zero, 256⟩],
+    [.chain [⟨.zero, .var "c.0#0", 0, .intrange⟩],
+     .chain [⟨.var "c.0#0", .zero, 255, .intrange⟩]]⟩
+
+def huffmanCtx : Ctx := [.bind "c.0#0" (.plain (.word .u8))]
+
+theorem huffmanCert_ok : huffmanCert.ok = true := by decide
+
+/-- Given `c : u8`, λG discharges the whole derivation. -/
+theorem huffmanCert_premises : huffmanCert.premises huffmanCtx = [] := by decide
+
+/-- So the obligation `0 ≤ c ∧ c < 256` is valid. -/
+theorem huffman_obl : Valid huffmanCtx (huffmanCert.kind.obl huffmanCert.terms) :=
+  Check.sound huffmanCert_ok (fun e he => by
+    have h : e ∈ huffmanCert.premises huffmanCtx := he
+    rw [huffmanCert_premises] at h
+    cases h)
 
 end Goose.BCE.Examples
