@@ -1,0 +1,176 @@
+import Goose.Core.Semantics
+
+/-!
+# λG: typing
+
+The judgement `HasType Δ Γ e T`, written `Δ; Γ ⊢ e : T`.
+
+* `Γ` holds variable bindings `x : {ν : B | p}` and the path conditions
+  that `if` and `guard` add.
+* Subtyping is semantic: `Γ ⊢ {ν:B | p} <: {ν:B | q}` holds iff
+  `⟦Γ⟧ ∧ p ⇒ q` is valid, that is, true in every environment that satisfies
+  `Γ`. Lean's own logic plays the part of the SMT solver; for the QF-LIA
+  fragment, `omega` decides such goals with kernel-checked proofs.
+* The rules are declarative, with a subsumption rule, as in λ_RF.
+-/
+
+namespace Goose.Core
+
+/-- The logic term for an integer atom (a boolean literal reads as `0`). -/
+def Atom.term : Atom → ITerm
+  | .var x => .var x
+  | .int n => .const n
+  | .bool _ => .const 0
+
+/-- The logic predicate for a boolean atom (an integer literal reads as
+`false`). -/
+def Atom.pred : Atom → Pred
+  | .var x => .bvar x
+  | .bool b => if b then .tt else .ff
+  | .int _ => .ff
+
+/-- Selfification: `ν = a` for integers, `ν ↔ a` for booleans. -/
+def selfPred : BaseTy → Atom → Pred
+  | .int, a => .eq .vv a.term
+  | .bool, a => .iff .bvv a.pred
+
+/-- The most precise type of an atom of base type `B`: `{ν : B | ν = a}`. -/
+def selfTy (B : BaseTy) (a : Atom) : RType := ⟨B, selfPred B a⟩
+
+/-- `Γ ⊢ a : B`: an atom has a base type. -/
+inductive AtomTy (Γ : Ctx) : Atom → BaseTy → Prop where
+  | var {x : Var} {T : RType} : Entry.bind x T ∈ Γ → AtomTy Γ (.var x) T.base
+  | int {n : Int} : AtomTy Γ (.int n) .int
+  | bool {b : Bool} : AtomTy Γ (.bool b) .bool
+
+/-- `Γ ⊨ p`: the closed predicate `p` holds in every environment satisfying
+`Γ`. This is the verification condition. -/
+def Valid (Γ : Ctx) (p : Pred) : Prop :=
+  ∀ ρ, Ctx.holds ρ Γ → p.denote ρ (.int 0)
+
+/-- `Γ ⊢ T₁ <: T₂`: same base type, and `⟦Γ⟧ ∧ p₁ ⇒ p₂` is valid. -/
+def Sub (Γ : Ctx) (T₁ T₂ : RType) : Prop :=
+  T₁.base = T₂.base ∧ ∀ ρ v, Ctx.holds ρ Γ → T₁.denote ρ v → T₂.denote ρ v
+
+/-- The precondition of a primitive: `b ≠ 0` for division, `true` otherwise. -/
+def BinOp.pre : BinOp → Atom → Atom → Pred
+  | .div, _, b => .not (.eq b.term (.const 0))
+  | _, _, _ => .tt
+
+/-- The result type of a primitive, in terms of its operands. -/
+def BinOp.resTy : BinOp → Atom → Atom → RType
+  | .add, a, b => ⟨.int, .eq .vv (.add a.term b.term)⟩
+  | .sub, a, b => ⟨.int, .eq .vv (.sub a.term b.term)⟩
+  | .mul, .int k, b => ⟨.int, .eq .vv (.mulc k b.term)⟩
+  | .mul, a, .int k => ⟨.int, .eq .vv (.mulc k a.term)⟩
+  | .mul, _, _ => ⟨.int, .tt⟩
+  | .div, _, _ => ⟨.int, .tt⟩
+  | .eq, a, b => ⟨.bool, .iff .bvv (.eq a.term b.term)⟩
+  | .lt, a, b => ⟨.bool, .iff .bvv (.lt a.term b.term)⟩
+  | .le, a, b => ⟨.bool, .iff .bvv (.le a.term b.term)⟩
+
+/-! ## Substitution of atoms for variables, for call sites -/
+
+def ITerm.subst (σ : Var → Atom) : ITerm → ITerm
+  | .const n => .const n
+  | .var x => (σ x).term
+  | .vv => .vv
+  | .add a b => .add (a.subst σ) (b.subst σ)
+  | .sub a b => .sub (a.subst σ) (b.subst σ)
+  | .mulc k a => .mulc k (a.subst σ)
+
+def Pred.subst (σ : Var → Atom) : Pred → Pred
+  | .tt => .tt
+  | .ff => .ff
+  | .bvar x => (σ x).pred
+  | .bvv => .bvv
+  | .eq a b => .eq (a.subst σ) (b.subst σ)
+  | .lt a b => .lt (a.subst σ) (b.subst σ)
+  | .le a b => .le (a.subst σ) (b.subst σ)
+  | .and p q => .and (p.subst σ) (q.subst σ)
+  | .or p q => .or (p.subst σ) (q.subst σ)
+  | .not p => .not (p.subst σ)
+
+def RType.subst (σ : Var → Atom) (T : RType) : RType := ⟨T.base, T.pred.subst σ⟩
+
+/-- The substitution of a call: each parameter to its argument. Any other
+variable goes to `0`, as `bindArgs` does on the callee's side, so a
+signature that mentions a non-parameter means the same thing on both sides. -/
+def substOf (xs : List Var) (as : List Atom) : Var → Atom :=
+  lookupD (.int 0) (xs.zip as)
+
+/-- The arguments of a call meet the parameters' refinements, each
+instantiated with the arguments (`T[x⃗ := a⃗]`). -/
+def ArgsOk (Γ : Ctx) (σ : Var → Atom) : List Atom → List (Var × RType) → Prop
+  | [], [] => True
+  | a :: as, (_, T) :: ps =>
+    AtomTy Γ a T.base ∧ Sub Γ (selfTy T.base a) (T.subst σ) ∧ ArgsOk Γ σ as ps
+  | _, _ => False
+
+/-- Signature environments. -/
+abbrev Sigs := FName → Option Sig
+
+/-! ## The typing judgement -/
+
+/-- `Δ; Γ ⊢ e : T`. -/
+inductive HasType (Δ : Sigs) : Ctx → Expr → RType → Prop where
+  | atom {Γ a B} :
+      AtomTy Γ a B →
+      HasType Δ Γ (.atom a) (selfTy B a)
+  | binop {Γ op a b} :
+      AtomTy Γ a .int → AtomTy Γ b .int →
+      Valid Γ (op.pre a b) →
+      HasType Δ Γ (.binop op a b) (op.resTy a b)
+  /-- `let`: `x` must be fresh for `Γ` and must not occur in `T₁` or `T₂`
+  (the result type cannot mention the local). -/
+  | let_ {Γ x e₁ e₂ T₁ T₂} :
+      HasType Δ Γ e₁ T₁ →
+      x ∉ Ctx.fv Γ → x ∉ T₁.fv → x ∉ T₂.fv →
+      HasType Δ (.bind x T₁ :: Γ) e₂ T₂ →
+      HasType Δ Γ (.let_ x e₁ e₂) T₂
+  /-- `if`: the branches are typed under `c` and `¬c`. -/
+  | ite {Γ c e₁ e₂ T} :
+      AtomTy Γ c .bool →
+      HasType Δ (.cond c.pred :: Γ) e₁ T →
+      HasType Δ (.cond (.not c.pred) :: Γ) e₂ T →
+      HasType Δ Γ (.ite c e₁ e₂) T
+  /-- `guard c else { eElse }; rest`: the else branch, which leaves the
+  block, is typed under `¬c`, and the rest of the block under `c`. -/
+  | guard {Γ c eElse rest T} :
+      AtomTy Γ c .bool →
+      HasType Δ (.cond (.not c.pred) :: Γ) eElse T →
+      HasType Δ (.cond c.pred :: Γ) rest T →
+      HasType Δ Γ (.guard c eElse rest) T
+  /-- Subsumption. -/
+  | sub {Γ e T₁ T₂} :
+      HasType Δ Γ e T₁ → Sub Γ T₁ T₂ →
+      HasType Δ Γ e T₂
+  /-- Ascription: the annotation must be proved. -/
+  | ann {Γ e T} :
+      HasType Δ Γ e T →
+      HasType Δ Γ (.ann e T) T
+  /-- A call: the arguments meet the instantiated parameter types, and the
+  result has the instantiated result type. -/
+  | call {Γ f args} {s : Sig} :
+      Δ f = some s →
+      (s.params.map Prod.fst).Nodup →
+      ArgsOk Γ (substOf (s.params.map Prod.fst) args) args s.params →
+      HasType Δ Γ (.call f args) (s.ret.subst (substOf (s.params.map Prod.fst) args))
+
+/-! ## Programs -/
+
+/-- The signatures of a program's functions. -/
+def progSigs : Program → Sigs
+  | [] => fun _ => none
+  | (f, d) :: P => fun g => if g = f then some d.sig else progSigs P g
+
+/-- A program is well typed when each function's parameter names are
+distinct and its body has its declared result type, under its parameters,
+against the signatures of the functions defined before it. -/
+def ProgOK : Program → Prop
+  | [] => True
+  | (_, d) :: P =>
+    ProgOK P ∧ (d.params.map Prod.fst).Nodup ∧
+      HasType (progSigs P) d.sig.ctx d.body d.ret
+
+end Goose.Core

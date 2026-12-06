@@ -1,0 +1,376 @@
+import Goose.Core.Typing
+
+/-!
+# λG: type soundness
+
+Soundness is stated semantically, for the total big-step evaluator: if
+`Δ; Γ ⊢ e : {ν : B | p}` and `ρ ⊨ Γ`, then `e` evaluates (no primitive goes
+wrong, no division by zero, no annotation check fails) to a value of base
+type `B` that satisfies `p` in `ρ`. Phase 1 has no recursion, so every
+program terminates and the big-step statement already rules out stuck
+states; progress and preservation over a small-step semantics would say
+the same thing in more pieces.
+
+Main results:
+* `soundness`: expressions, given functions that meet their signatures;
+* `progEnv_sat`: the functions of a well-typed program meet their signatures;
+* `program_soundness`: the two together.
+-/
+
+namespace Goose.Core
+
+/-! ## Denotations depend only on free variables -/
+
+theorem ITerm.denote_congr {ρ₁ ρ₂ : Env} {v : Val} :
+    ∀ (t : ITerm), (∀ y ∈ t.fv, ρ₁ y = ρ₂ y) → t.denote ρ₁ v = t.denote ρ₂ v
+  | .const _, _ => rfl
+  | .var x, h => by simp [ITerm.denote, h x (by simp [ITerm.fv])]
+  | .vv, _ => rfl
+  | .add a b, h => by
+    simp only [ITerm.denote]
+    rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy])),
+      ITerm.denote_congr b (fun y hy => h y (by simp [ITerm.fv, hy]))]
+  | .sub a b, h => by
+    simp only [ITerm.denote]
+    rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy])),
+      ITerm.denote_congr b (fun y hy => h y (by simp [ITerm.fv, hy]))]
+  | .mulc _ a, h => by
+    simp only [ITerm.denote]
+    rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy]))]
+
+theorem Pred.denote_congr {ρ₁ ρ₂ : Env} {v : Val} :
+    ∀ (p : Pred), (∀ y ∈ p.fv, ρ₁ y = ρ₂ y) → (p.denote ρ₁ v ↔ p.denote ρ₂ v)
+  | .tt, _ | .ff, _ | .bvv, _ => Iff.rfl
+  | .bvar x, h => by simp [Pred.denote, h x (by simp [Pred.fv])]
+  | .eq a b, h | .lt a b, h | .le a b, h => by
+    simp only [Pred.denote]
+    rw [ITerm.denote_congr a (fun y hy => h y (by simp [Pred.fv, hy])),
+      ITerm.denote_congr b (fun y hy => h y (by simp [Pred.fv, hy]))]
+  | .and p q, h | .or p q, h => by
+    simp only [Pred.denote]
+    rw [Pred.denote_congr p (fun y hy => h y (by simp [Pred.fv, hy])),
+      Pred.denote_congr q (fun y hy => h y (by simp [Pred.fv, hy]))]
+  | .not p, h => by
+    simp only [Pred.denote]
+    rw [Pred.denote_congr p (fun y hy => h y (by simp [Pred.fv, hy]))]
+
+/-- Frame: binding a variable that a type does not mention does not change
+the type's meaning. -/
+theorem RType.denote_set {T : RType} {ρ : Env} {x : Var} {w v : Val}
+    (hx : x ∉ T.fv) : T.denote (ρ.set x w) v ↔ T.denote ρ v := by
+  have hc : ∀ y ∈ T.pred.fv, (ρ.set x w) y = ρ y := fun y hy =>
+    Env.set_other ρ w (fun h : y = x => by subst h; exact hx hy)
+  unfold RType.denote
+  rw [Pred.denote_congr T.pred hc]
+
+/-- Frame for contexts: a fresh binding keeps a satisfied context satisfied. -/
+theorem Ctx.holds_set {ρ : Env} {x : Var} {w : Val} :
+    ∀ {Γ : Ctx}, x ∉ Ctx.fv Γ → Ctx.holds ρ Γ → Ctx.holds (ρ.set x w) Γ
+  | [], _, _ => trivial
+  | .bind y T :: Γ, hx, ⟨he, hΓ⟩ => by
+    simp only [Ctx.fv, Entry.fv, List.mem_cons, List.mem_append, not_or] at hx
+    refine ⟨?_, Ctx.holds_set hx.2 hΓ⟩
+    show T.denote (ρ.set x w) (ρ.set x w y)
+    rw [Env.set_other ρ w (fun h => hx.1.1 h.symm), RType.denote_set hx.1.2]
+    exact he
+  | .cond p :: Γ, hx, ⟨he, hΓ⟩ => by
+    simp only [Ctx.fv, Entry.fv, List.mem_append, not_or] at hx
+    refine ⟨?_, Ctx.holds_set hx.2 hΓ⟩
+    show p.denote (ρ.set x w) (.int 0)
+    have hc : ∀ y ∈ p.fv, (ρ.set x w) y = ρ y := fun y hy =>
+      Env.set_other ρ w (fun h : y = x => by subst h; exact hx.1 hy)
+    rw [Pred.denote_congr p hc]
+    exact he
+
+theorem Ctx.holds_mem {ρ : Env} {e : Entry} :
+    ∀ {Γ : Ctx}, e ∈ Γ → Ctx.holds ρ Γ → e.holds ρ
+  | _ :: _, .head _, ⟨he, _⟩ => he
+  | _ :: _, .tail _ hm, ⟨_, hΓ⟩ => Ctx.holds_mem hm hΓ
+
+/-! ## Atoms -/
+
+theorem AtomTy.sound {Γ : Ctx} {a : Atom} {B : BaseTy} {ρ : Env}
+    (h : AtomTy Γ a B) (hρ : Ctx.holds ρ Γ) : (a.eval ρ).ty = B := by
+  cases h with
+  | var hm => exact (Ctx.holds_mem hm hρ).1
+  | int => rfl
+  | bool => rfl
+
+theorem Atom.term_denote (ρ : Env) (v : Val) :
+    ∀ (a : Atom), a.term.denote ρ v = (a.eval ρ).toInt
+  | .var _ | .int _ | .bool _ => rfl
+
+theorem Atom.pred_denote (ρ : Env) (v : Val) :
+    ∀ (a : Atom), a.pred.denote ρ v ↔ (a.eval ρ).toBool = true
+  | .var _ => Iff.rfl
+  | .int _ => by simp [Atom.pred, Atom.eval, Pred.denote]
+  | .bool b => by cases b <;> simp [Atom.pred, Atom.eval, Pred.denote]
+
+theorem selfTy_sound {a : Atom} {B : BaseTy} {ρ : Env} (h : (a.eval ρ).ty = B) :
+    (selfTy B a).denote ρ (a.eval ρ) := by
+  refine ⟨h, ?_⟩
+  cases B with
+  | int => simp [selfTy, selfPred, Pred.denote, ITerm.denote, Atom.term_denote]
+  | bool =>
+    simp only [selfTy, selfPred]
+    rw [Pred.denote_iff, Atom.pred_denote]
+    exact Iff.rfl
+
+/-! ## Primitives -/
+
+theorem binop_sound {Γ : Ctx} {op : BinOp} {a b : Atom} {ρ : Env}
+    (ha : AtomTy Γ a .int) (hb : AtomTy Γ b .int) (hpre : Valid Γ (op.pre a b))
+    (hρ : Ctx.holds ρ Γ) :
+    ∃ v, op.eval (a.eval ρ) (b.eval ρ) = some v ∧ (op.resTy a b).denote ρ v := by
+  obtain ⟨m, hm⟩ := Val.ty_eq_int.1 (ha.sound hρ)
+  obtain ⟨n, hn⟩ := Val.ty_eq_int.1 (hb.sound hρ)
+  have hpre' := hpre ρ hρ
+  have ta : ∀ w, a.term.denote ρ w = m := fun w => by rw [Atom.term_denote, hm]; rfl
+  have tb : ∀ w, b.term.denote ρ w = n := fun w => by rw [Atom.term_denote, hn]; rfl
+  rw [hm, hn]
+  cases op with
+  | add => exact ⟨_, rfl, rfl, by simp [BinOp.resTy, Pred.denote, ITerm.denote, ta, tb]⟩
+  | sub => exact ⟨_, rfl, rfl, by simp [BinOp.resTy, Pred.denote, ITerm.denote, ta, tb]⟩
+  | mul =>
+    refine ⟨_, rfl, ?_⟩
+    cases a <;> cases b <;>
+      simp_all [BinOp.resTy, RType.denote, Pred.denote, ITerm.denote, Atom.term, Atom.eval,
+        Int.mul_comm]
+  | div =>
+    have hn0 : n ≠ 0 := by simpa [BinOp.pre, Pred.denote, ITerm.denote, tb] using hpre'
+    exact ⟨.int (m.tdiv n), by simp [BinOp.eval, hn0],
+      by simp [BinOp.resTy, RType.denote, Pred.denote]⟩
+  | eq =>
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [BinOp.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+  | lt =>
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [BinOp.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+  | le =>
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [BinOp.resTy]
+    rw [Pred.denote_iff]
+    simp [Pred.denote, ta, tb]
+
+/-! ## Substitution, for calls -/
+
+theorem ITerm.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
+    ∀ (t : ITerm), (t.subst σ).denote ρ v = t.denote (fun y => (σ y).eval ρ) v
+  | .const _ | .vv => rfl
+  | .var x => Atom.term_denote ρ v (σ x)
+  | .add a b | .sub a b => by
+    simp only [ITerm.subst, ITerm.denote]
+    rw [ITerm.denote_subst σ ρ v a, ITerm.denote_subst σ ρ v b]
+  | .mulc _ a => by
+    simp only [ITerm.subst, ITerm.denote]
+    rw [ITerm.denote_subst σ ρ v a]
+
+theorem Pred.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
+    ∀ (p : Pred), (p.subst σ).denote ρ v ↔ p.denote (fun y => (σ y).eval ρ) v
+  | .tt | .ff | .bvv => Iff.rfl
+  | .bvar x => Atom.pred_denote ρ v (σ x)
+  | .eq a b | .lt a b | .le a b => by
+    simp only [Pred.subst, Pred.denote]
+    rw [ITerm.denote_subst σ ρ v a, ITerm.denote_subst σ ρ v b]
+  | .and p q | .or p q => by
+    simp only [Pred.subst, Pred.denote]
+    rw [Pred.denote_subst σ ρ v p, Pred.denote_subst σ ρ v q]
+  | .not p => by
+    simp only [Pred.subst, Pred.denote]
+    rw [Pred.denote_subst σ ρ v p]
+
+theorem RType.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) (T : RType) :
+    (T.subst σ).denote ρ v ↔ T.denote (fun y => (σ y).eval ρ) v := by
+  unfold RType.denote RType.subst
+  rw [Pred.denote_subst]
+
+theorem lookupD_zip_map {α β : Type} (f : α → β) (d : α) :
+    ∀ (xs : List Var) (as : List α) (y : Var),
+      f (lookupD d (xs.zip as) y) = lookupD (f d) (xs.zip (as.map f)) y
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | x :: xs, a :: as, y => by
+    simp only [List.zip_cons_cons, List.map_cons, lookupD]
+    split
+    · rfl
+    · exact lookupD_zip_map f d xs as y
+
+/-- At a call, the caller's view of the parameters (through the
+substitution) is exactly the callee's starting environment. -/
+theorem substOf_eval (xs : List Var) (as : List Atom) (ρ : Env) :
+    (fun y => (substOf xs as y).eval ρ) = bindArgs xs (as.map (Atom.eval ρ)) := by
+  funext y
+  exact lookupD_zip_map (Atom.eval ρ) (.int 0) xs as y
+
+theorem mem_zip_left {α β : Type} {x : α} {b : β} :
+    ∀ {xs : List α} {bs : List β}, (x, b) ∈ xs.zip bs → x ∈ xs
+  | [], _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | _ :: _, _ :: _, h => by
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, _⟩ | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_zip_left h)
+
+/-- With distinct names, `lookupD` finds each name's own entry. -/
+theorem lookupD_zip_nodup {β : Type} (d : β) :
+    ∀ {xs : List Var} {bs : List β} {x : Var} {b : β},
+      xs.Nodup → (x, b) ∈ xs.zip bs → lookupD d (xs.zip bs) x = b
+  | [], _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, h => by simp at h
+  | x₀ :: xs, b₀ :: bs, x, b, hnd, h => by
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+    simp only [List.zip_cons_cons, lookupD]
+    rw [List.nodup_cons] at hnd
+    rcases h with ⟨rfl, rfl⟩ | h
+    · simp
+    · have hne : x ≠ x₀ := fun he => hnd.1 (he ▸ mem_zip_left h)
+      simp only [hne, ite_false]
+      exact lookupD_zip_nodup d hnd.2 h
+
+theorem ArgsOk.length {Γ : Ctx} {σ : Var → Atom} :
+    ∀ {as : List Atom} {ps : List (Var × RType)}, ArgsOk Γ σ as ps → as.length = ps.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, ⟨_, _, h⟩ => by simp [ArgsOk.length h]
+
+/-- The arguments of a well-typed call put the callee's parameters in their
+types. -/
+theorem ArgsOk.holds {Γ : Ctx} {σ : Var → Atom} {ρ : Env} {ρf : Env}
+    (hρ : Ctx.holds ρ Γ) (hσ : (fun y => (σ y).eval ρ) = ρf) :
+    ∀ {as : List Atom} {ps : List (Var × RType)}, ArgsOk Γ σ as ps →
+      (∀ x a, (x, a) ∈ (ps.map Prod.fst).zip as → ρf x = a.eval ρ) →
+      Ctx.holds ρf (ps.map fun p => .bind p.1 p.2)
+  | [], [], _, _ => trivial
+  | a :: as, (x, T) :: ps, ⟨hat, hsub, hrest⟩, hx => by
+    refine ⟨?_, ArgsOk.holds hρ hσ hrest
+      (fun y b hm => hx y b (by simp only [List.map_cons, List.zip_cons_cons]; exact List.mem_cons_of_mem _ hm))⟩
+    show T.denote ρf (ρf x)
+    rw [hx x a (by simp)]
+    have h1 := hsub.2 ρ (a.eval ρ) hρ (selfTy_sound (hat.sound hρ))
+    rw [RType.denote_subst, hσ] at h1
+    exact h1
+
+/-! ## Functions that meet their signatures -/
+
+/-- `FSat φ Δ`: every function `Δ` declares is defined in `φ` and meets its
+signature: on arguments that satisfy the parameter refinements it returns
+a value that satisfies the result refinement. -/
+def FSat (φ : FEnv) (Δ : Sigs) : Prop :=
+  ∀ f s, Δ f = some s → ∀ vs : List Val, vs.length = s.params.length →
+    Ctx.holds (bindArgs (s.params.map Prod.fst) vs) s.ctx →
+    ∃ v, φ.call f vs = some v ∧ s.ret.denote (bindArgs (s.params.map Prod.fst) vs) v
+
+theorem call_sound {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {f : FName}
+    {args : List Atom} {s : Sig} {ρ : Env}
+    (hs : Δ f = some s) (hnd : (s.params.map Prod.fst).Nodup)
+    (hargs : ArgsOk Γ (substOf (s.params.map Prod.fst) args) args s.params)
+    (hρ : Ctx.holds ρ Γ) :
+    ∃ v, φ.call f (args.map (Atom.eval ρ)) = some v ∧
+      (s.ret.subst (substOf (s.params.map Prod.fst) args)).denote ρ v := by
+  have hσ := substOf_eval (s.params.map Prod.fst) args ρ
+  have hlen : (args.map (Atom.eval ρ)).length = s.params.length := by
+    simp [hargs.length]
+  have hpre : Ctx.holds (bindArgs (s.params.map Prod.fst) (args.map (Atom.eval ρ))) s.ctx :=
+    ArgsOk.holds hρ hσ hargs (fun x a hm => by
+      rw [← hσ]
+      show (substOf _ args x).eval ρ = a.eval ρ
+      unfold substOf
+      rw [lookupD_zip_nodup (.int 0) hnd hm])
+  obtain ⟨v, hv, hret⟩ := hφ f s hs _ hlen hpre
+  refine ⟨v, hv, ?_⟩
+  rw [RType.denote_subst, hσ]
+  exact hret
+
+/-! ## Soundness -/
+
+/-- **Type soundness.** If `Δ; Γ ⊢ e : T`, the functions in `φ` meet the
+signatures in `Δ`, and `ρ ⊨ Γ`, then `e` evaluates without going wrong to a
+value in `⟦T⟧ρ`: of `T`'s base type, satisfying `T`'s refinement. -/
+theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Expr} {T : RType}
+    (h : HasType Δ Γ e T) : ∀ {ρ : Env}, Ctx.holds ρ Γ →
+      ∃ v, e.eval φ ρ = some v ∧ T.denote ρ v := by
+  induction h with
+  | atom ha => exact fun hρ => ⟨_, rfl, selfTy_sound (ha.sound hρ)⟩
+  | binop ha hb hpre => exact fun hρ => binop_sound ha hb hpre hρ
+  | let_ _ hxΓ hx₁ hx₂ _ ih₁ ih₂ =>
+    intro ρ hρ
+    obtain ⟨v₁, he₁, hT₁⟩ := ih₁ hρ
+    have hρ' : Ctx.holds (ρ.set _ v₁) (.bind _ _ :: _) :=
+      ⟨by show RType.denote _ _ (ρ.set _ v₁ _); rw [Env.set_same, RType.denote_set hx₁]; exact hT₁,
+       Ctx.holds_set hxΓ hρ⟩
+    obtain ⟨v₂, he₂, hT₂⟩ := ih₂ hρ'
+    exact ⟨v₂, by simp [Expr.eval, he₁, he₂], (RType.denote_set hx₂).1 hT₂⟩
+  | @ite Γ c e₁ e₂ T hc _ _ ih₁ ih₂ =>
+    intro ρ hρ
+    obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
+    cases b with
+    | true =>
+      have hcond : Entry.holds ρ (.cond c.pred) := by
+        show c.pred.denote ρ _; rw [Atom.pred_denote, hb]; rfl
+      obtain ⟨v, he, hT⟩ := ih₁ ⟨hcond, hρ⟩
+      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+    | false =>
+      have hcond : Entry.holds ρ (.cond (.not c.pred)) := by
+        show ¬ c.pred.denote ρ _; rw [Atom.pred_denote, hb]; simp
+      obtain ⟨v, he, hT⟩ := ih₂ ⟨hcond, hρ⟩
+      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+  | @guard Γ c eElse rest T hc _ _ ihElse ihRest =>
+    intro ρ hρ
+    obtain ⟨b, hb⟩ := Val.ty_eq_bool.1 (hc.sound hρ)
+    cases b with
+    | true =>
+      have hcond : Entry.holds ρ (.cond c.pred) := by
+        show c.pred.denote ρ _; rw [Atom.pred_denote, hb]; rfl
+      obtain ⟨v, he, hT⟩ := ihRest ⟨hcond, hρ⟩
+      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+    | false =>
+      have hcond : Entry.holds ρ (.cond (.not c.pred)) := by
+        show ¬ c.pred.denote ρ _; rw [Atom.pred_denote, hb]; simp
+      obtain ⟨v, he, hT⟩ := ihElse ⟨hcond, hρ⟩
+      exact ⟨v, by simp [Expr.eval, hb, he], hT⟩
+  | sub _ hsub ih =>
+    intro ρ hρ
+    obtain ⟨v, he, hT⟩ := ih hρ
+    exact ⟨v, he, hsub.2 ρ v hρ hT⟩
+  | ann _ ih =>
+    intro ρ hρ
+    obtain ⟨v, he, hT⟩ := ih hρ
+    exact ⟨v, by simp [Expr.eval, he, hT], hT⟩
+  | call hs hnd hargs => exact fun hρ => call_sound hφ hs hnd hargs hρ
+
+/-- **The functions of a well-typed program meet their signatures.** -/
+theorem progEnv_sat : ∀ {P : Program}, ProgOK P → FSat (progEnv P) (progSigs P)
+  | [], _ => fun _ _ hs => by simp [progSigs] at hs
+  | (f, d) :: P, ⟨hP, _, hbody⟩ => by
+    have ih := progEnv_sat hP
+    intro g s hs vs hlen hpre
+    by_cases hg : g = f
+    · subst hg
+      simp only [progSigs, ite_true, Option.some.injEq] at hs
+      subst hs
+      obtain ⟨v, hv, hret⟩ := soundness ih hbody hpre
+      refine ⟨v, ?_, hret⟩
+      simp only [FEnv.call, progEnv, FEnv.set, ite_true, FnDef.run]
+      have hlen' : vs.length = d.params.length := hlen
+      have hpre' : Ctx.holds (bindArgs (d.params.map Prod.fst) vs) d.sig.ctx := hpre
+      have hv' : d.body.eval (progEnv P) (bindArgs (d.params.map Prod.fst) vs) = some v := hv
+      have hret' : d.ret.denote (bindArgs (d.params.map Prod.fst) vs) v := hret
+      simp [hlen', hpre', hv', hret']
+    · simp only [progSigs, hg, ite_false] at hs
+      obtain ⟨v, hv, hret⟩ := ih g s hs vs hlen hpre
+      refine ⟨v, ?_, hret⟩
+      simpa [FEnv.call, progEnv, FEnv.set, hg] using hv
+
+/-- **Soundness for whole programs.** An expression that is well typed
+against a well-typed program's signatures evaluates, in that program, to a
+value of its type. -/
+theorem program_soundness {P : Program} (hP : ProgOK P) {Γ : Ctx} {e : Expr} {T : RType}
+    (h : HasType (progSigs P) Γ e T) {ρ : Env} (hρ : Ctx.holds ρ Γ) :
+    ∃ v, e.eval (progEnv P) ρ = some v ∧ T.denote ρ v :=
+  soundness (progEnv_sat hP) h hρ
+
+end Goose.Core

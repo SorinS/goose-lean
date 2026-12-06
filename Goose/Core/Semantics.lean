@@ -1,0 +1,221 @@
+import Goose.Core.Syntax
+
+/-!
+# λG: semantics
+
+* The refinement logic is denoted into Lean propositions (`Pred.denote`),
+  which are decidable (`Pred.decDenote`), so an annotation can also be
+  checked at run time.
+* Expressions have a total big-step evaluator, `Expr.eval`. Phase 1 has no
+  recursion, so evaluation is a function. It returns `none` when evaluation
+  goes wrong: a primitive applied to the wrong kind of value, division by
+  zero, a call of an unknown function or with the wrong number of arguments,
+  or a failed run-time check of an annotation.
+* This is the *checked* semantics: every annotation is checked when it is
+  reached (ascriptions, and each function's parameter and result
+  refinements). Erasure (Goose/Core/Erasure.lean) removes the checks.
+-/
+
+namespace Goose.Core
+
+/-- Run-time environments: total maps from variables to values. -/
+abbrev Env := Var → Val
+
+def Env.set (ρ : Env) (x : Var) (v : Val) : Env :=
+  fun y => if y = x then v else ρ y
+
+@[simp] theorem Env.set_same (ρ : Env) (x : Var) (v : Val) : ρ.set x v x = v := by
+  simp [Env.set]
+
+theorem Env.set_other (ρ : Env) {x y : Var} (v : Val) (h : y ≠ x) : ρ.set x v y = ρ y := by
+  simp [Env.set, h]
+
+/-! ## Values -/
+
+def Val.ty : Val → BaseTy
+  | .int _ => .int
+  | .bool _ => .bool
+
+/-- The integer a value stands for in the logic. A boolean reads as `0`; the
+logic is unsorted, and well-typed programs never read a boolean as an
+integer. -/
+def Val.toInt : Val → Int
+  | .int n => n
+  | .bool _ => 0
+
+/-- The boolean a value stands for in the logic; an integer reads as `false`. -/
+def Val.toBool : Val → Bool
+  | .bool b => b
+  | .int _ => false
+
+@[simp] theorem Val.ty_int (n : Int) : (Val.int n).ty = .int := rfl
+@[simp] theorem Val.ty_bool (b : Bool) : (Val.bool b).ty = .bool := rfl
+@[simp] theorem Val.toInt_int (n : Int) : (Val.int n).toInt = n := rfl
+@[simp] theorem Val.toInt_bool (b : Bool) : (Val.bool b).toInt = 0 := rfl
+@[simp] theorem Val.toBool_bool (b : Bool) : (Val.bool b).toBool = b := rfl
+@[simp] theorem Val.toBool_int (n : Int) : (Val.int n).toBool = false := rfl
+
+theorem Val.ty_eq_int {v : Val} : v.ty = .int ↔ ∃ n, v = .int n := by
+  cases v <;> simp [Val.ty]
+
+theorem Val.ty_eq_bool {v : Val} : v.ty = .bool ↔ ∃ b, v = .bool b := by
+  cases v <;> simp [Val.ty]
+
+/-! ## Denotation of the refinement logic -/
+
+/-- `ITerm.denote ρ v t`: the integer `t` denotes when the program variables
+are `ρ` and the value variable `ν` is `v`. -/
+def ITerm.denote (ρ : Env) (v : Val) : ITerm → Int
+  | .const n => n
+  | .var x => (ρ x).toInt
+  | .vv => v.toInt
+  | .add a b => a.denote ρ v + b.denote ρ v
+  | .sub a b => a.denote ρ v - b.denote ρ v
+  | .mulc k a => k * a.denote ρ v
+
+/-- `Pred.denote ρ v p`: the proposition `p` denotes. -/
+def Pred.denote (ρ : Env) (v : Val) : Pred → Prop
+  | .tt => True
+  | .ff => False
+  | .bvar x => (ρ x).toBool = true
+  | .bvv => v.toBool = true
+  | .eq a b => a.denote ρ v = b.denote ρ v
+  | .lt a b => a.denote ρ v < b.denote ρ v
+  | .le a b => a.denote ρ v ≤ b.denote ρ v
+  | .and p q => p.denote ρ v ∧ q.denote ρ v
+  | .or p q => p.denote ρ v ∨ q.denote ρ v
+  | .not p => ¬ p.denote ρ v
+
+/-- Every predicate is decidable, constructively: this is what lets the
+checked semantics test an annotation at run time. -/
+instance Pred.decDenote (ρ : Env) (v : Val) : (p : Pred) → Decidable (p.denote ρ v)
+  | .tt => isTrue trivial
+  | .ff => isFalse id
+  | .bvar x => inferInstanceAs (Decidable ((ρ x).toBool = true))
+  | .bvv => inferInstanceAs (Decidable (v.toBool = true))
+  | .eq a b => inferInstanceAs (Decidable (a.denote ρ v = b.denote ρ v))
+  | .lt a b => inferInstanceAs (Decidable (a.denote ρ v < b.denote ρ v))
+  | .le a b => inferInstanceAs (Decidable (a.denote ρ v ≤ b.denote ρ v))
+  | .and p q =>
+    @instDecidableAnd _ _ (Pred.decDenote ρ v p) (Pred.decDenote ρ v q)
+  | .or p q =>
+    @instDecidableOr _ _ (Pred.decDenote ρ v p) (Pred.decDenote ρ v q)
+  | .not p => @instDecidableNot _ (Pred.decDenote ρ v p)
+
+theorem Pred.denote_iff {ρ : Env} {v : Val} {p q : Pred} :
+    (Pred.iff p q).denote ρ v ↔ (p.denote ρ v ↔ q.denote ρ v) := by
+  simp only [Pred.iff, Pred.denote]
+  cases Pred.decDenote ρ v p <;> cases Pred.decDenote ρ v q <;> simp_all
+
+@[simp] theorem Pred.denote_ge {ρ : Env} {v : Val} {a b : ITerm} :
+    (Pred.ge a b).denote ρ v ↔ b.denote ρ v ≤ a.denote ρ v := Iff.rfl
+
+@[simp] theorem Pred.denote_gt {ρ : Env} {v : Val} {a b : ITerm} :
+    (Pred.gt a b).denote ρ v ↔ b.denote ρ v < a.denote ρ v := Iff.rfl
+
+/-- `v ∈ ⟦{ν : B | p}⟧ρ`: `v` has base type `B` and satisfies `p`. -/
+def RType.denote (T : RType) (ρ : Env) (v : Val) : Prop :=
+  v.ty = T.base ∧ T.pred.denote ρ v
+
+instance (T : RType) (ρ : Env) (v : Val) : Decidable (T.denote ρ v) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+/-- An entry holds in `ρ`: the variable's value is in its type, or the path
+condition is true. -/
+def Entry.holds (ρ : Env) : Entry → Prop
+  | .bind x T => T.denote ρ (ρ x)
+  | .cond p => p.denote ρ (.int 0)
+
+instance (ρ : Env) : (e : Entry) → Decidable (e.holds ρ)
+  | .bind x T => inferInstanceAs (Decidable (T.denote ρ (ρ x)))
+  | .cond p => inferInstanceAs (Decidable (p.denote ρ (.int 0)))
+
+/-- `ρ ⊨ Γ`, written `Ctx.holds ρ Γ`: every entry of `Γ` holds in `ρ`. -/
+def Ctx.holds (ρ : Env) : Ctx → Prop
+  | [] => True
+  | e :: Γ => e.holds ρ ∧ Ctx.holds ρ Γ
+
+instance Ctx.decHolds (ρ : Env) : (Γ : Ctx) → Decidable (Ctx.holds ρ Γ)
+  | [] => isTrue trivial
+  | _ :: Γ => @instDecidableAnd _ _ inferInstance (Ctx.decHolds ρ Γ)
+
+/-! ## Evaluation -/
+
+def Atom.eval (ρ : Env) : Atom → Val
+  | .var x => ρ x
+  | .int n => .int n
+  | .bool b => .bool b
+
+/-- Primitive operations. `none` means the operation went wrong. Division
+truncates toward zero (`Int.tdiv`), as machine division does. -/
+def BinOp.eval : BinOp → Val → Val → Option Val
+  | .add, .int a, .int b => some (.int (a + b))
+  | .sub, .int a, .int b => some (.int (a - b))
+  | .mul, .int a, .int b => some (.int (a * b))
+  | .div, .int a, .int b => if b = 0 then none else some (.int (a.tdiv b))
+  | .eq, .int a, .int b => some (.bool (decide (a = b)))
+  | .lt, .int a, .int b => some (.bool (decide (a < b)))
+  | .le, .int a, .int b => some (.bool (decide (a ≤ b)))
+  | _, _, _ => none
+
+/-- Semantic function environments: what each defined function computes. -/
+abbrev FEnv := FName → Option (List Val → Option Val)
+
+def FEnv.call (φ : FEnv) (f : FName) (vs : List Val) : Option Val :=
+  match φ f with
+  | some g => g vs
+  | none => none
+
+def FEnv.set (φ : FEnv) (f : FName) (g : List Val → Option Val) : FEnv :=
+  fun h => if h = f then some g else φ h
+
+/-- Association-list lookup with a default; the first match wins. -/
+def lookupD {β : Type} (d : β) : List (Var × β) → Var → β
+  | [], _ => d
+  | (x, b) :: l, y => if y = x then b else lookupD d l y
+
+/-- The environment a function body starts in: each parameter bound to its
+argument, every other variable to `0`. -/
+def bindArgs (xs : List Var) (vs : List Val) : Env := lookupD (.int 0) (xs.zip vs)
+
+/-- The checked big-step semantics of annotated expressions. -/
+def Expr.eval (φ : FEnv) (ρ : Env) : Expr → Option Val
+  | .atom a => some (a.eval ρ)
+  | .binop op a b => op.eval (a.eval ρ) (b.eval ρ)
+  | .let_ x e₁ e₂ =>
+    match e₁.eval φ ρ with
+    | some v => e₂.eval φ (ρ.set x v)
+    | none => none
+  | .ite c e₁ e₂ =>
+    match c.eval ρ with
+    | .bool true => e₁.eval φ ρ
+    | .bool false => e₂.eval φ ρ
+    | .int _ => none
+  | .guard c eElse rest =>
+    match c.eval ρ with
+    | .bool true => rest.eval φ ρ
+    | .bool false => eElse.eval φ ρ
+    | .int _ => none
+  | .ann e T =>
+    match e.eval φ ρ with
+    | some v => if T.denote ρ v then some v else none
+    | none => none
+  | .call f args => φ.call f (args.map (Atom.eval ρ))
+
+/-- A function's checked semantics: check the arity and the parameter
+refinements, run the body, check the result refinement. -/
+def FnDef.run (φ : FEnv) (d : FnDef) (vs : List Val) : Option Val :=
+  let ρ := bindArgs (d.params.map Prod.fst) vs
+  if vs.length = d.params.length ∧ Ctx.holds ρ d.sig.ctx then
+    match d.body.eval φ ρ with
+    | some v => if d.ret.denote ρ v then some v else none
+    | none => none
+  else none
+
+/-- The function environment of a program. Each function sees only the
+functions defined before it. -/
+def progEnv : Program → FEnv
+  | [] => fun _ => none
+  | (f, d) :: P => (progEnv P).set f (d.run (progEnv P))
+
+end Goose.Core
