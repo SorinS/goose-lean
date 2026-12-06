@@ -60,6 +60,14 @@ bin/goosew prog.goose --target c -O2 -o prog.c
 bin/goosew prog.goose --target c -O2 -o prog --run
 ```
 
+With the `--bce-cert` patch applied (docs/goosew-certificates.md), goosew
+writes bounds-check certificates `bcecheck` judges:
+
+```sh
+goosew prog.goose --target c -O2 -o prog.c --bce-cert prog.cert
+.lake/build/bin/bcecheck prog.cert
+```
+
 [third_party/goosew/VENDORED.md](third_party/goosew/VENDORED.md) says
 which commit it is, what was copied and our one addition;
 `scripts/vendor-goosew.sh` refreshes it.
@@ -449,7 +457,16 @@ In the suggested order:
    item 5); `bcecheck` has no types, so it discharges only the first. The
    rest is the compiler's premise extraction, trusted today. Relating it
    to λG's typing needs loops and mutation (item 7).
-   docs/bce-certificates.md has the details.
+   docs/bce-certificates.md has the details. A second compiler with an
+   analysis of its own, goosew, writes the same certificates (a patch,
+   `--bce-cert`, in `~/Dev/Goose/patches/goosew-bce-cert.patch`), checked
+   by the same `Check.ok`: over 2,234 programs, including goosew's own
+   source, all 16,258 of its removals are accepted. Its writer names a
+   length as it was before a push, and a call's receiver as it was before
+   the arguments; with that, the certificates found an unsound removal in
+   goosew (a length alias kept across a push), and, with goosew's latest
+   soundness fix undone, they reject exactly the two removals that fix was
+   for. docs/goosew-certificates.md has the details.
 4. **Proved optimization hints for the C compiler, starting with `noalias`
    for slices.** Goose's rules on references, slices and resizes imply
    facts C compilers cannot infer (no aliasing; ranges and alignment from
