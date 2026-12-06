@@ -207,9 +207,9 @@ would be accepted, `aliasPushFlat_ok`, and its premise `len a ≤ n` is
 false). Before the push versions, goosew's own source showed it too:
 `life_cell` (`checker_lifetimes.goose:2765`) keeps `index == l.cells.len`
 across `l.cells.push(…)`, and with the check of `l.cells[index]` that made
-six certificates in it contradictions, accepted as unreachable code. The removals
-there are sound (the completed check gives them); with versions they are
-accepted by that derivation. A fix for goosew: on a push or append, make the
+six certificates in it contradictions, accepted as unreachable code. Those
+removals rest on the completed check of `l.cells[index]` at :2767, and with
+the push versions that is the derivation the certificates give. A fix for goosew: on a push or append, make the
 receiver's exact aliases (and, through a reference, those of arrays it may
 name with its element type) `le_only`. The reproducers are in the patch's
 notes.
@@ -225,10 +225,12 @@ trusted. Specific to goosew:
   because goosew has not forgotten it (its aliasing and call effects). The
   two writer rules check two kinds of kill independently (growth, and a
   receiver re-pointed by its arguments); the rest is trusted.
-- The rules ride on goosew's walk: the loop pre-scan ages the lengths a loop
-  body pushes to, and a push in a branch that returns ages the length after
-  the join, so a lower-bound fact goosew rightly keeps there would be
-  rejected. None did, over the programs above.
+- The rules ride on goosew's walk: its loop pre-scan ages the lengths a
+  loop body pushes to (past the scan's budget goosew forgets every fact on a
+  mutable array, `opt_kill_mutable_all`, so nothing stale survives unaged).
+  A push in a branch that returns also ages the length after the join, so a
+  lower-bound fact goosew rightly keeps there would be rejected. None was,
+  over the programs above.
 - **Terms**: `x - c` as the value of `x` minus `c` (no wrap), and the `term`
   edges of one-shot bases, as upstream's `TermOf`.
 - `bcecheck` has no types, so `ax:intrange`, `ax:idx0` and `ax:idxb` stay
