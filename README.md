@@ -21,8 +21,9 @@ metatheorems (`soundness`, `progEnv_sat`, `program_soundness`,
 `eval_erase_of_eval`, `progEnv_refines`, `erasure`, `erased_soundness`,
 `release_eq_debug`, and the cast-free forms) and on the bounds-check
 certificate checker's (`chain_sound`, `Check.sound`, `index_typed_of_cert`,
-`cast_sub_of_cert`, `cast_as_ann_of_cert`) reports only `propext` and
-`Quot.sound`. The examples also use `Classical.choice`, through `omega` and
+`cast_sub_of_cert`, `cast_as_ann_of_cert`) and the `noalias` theorems
+(`disjoint_of_reach`, `call_inv`, `exclusive`, `restrict_contract`,
+`restrict_contract_reach`) reports only `propext` and `Quot.sound`. The examples also use `Classical.choice`, through `omega` and
 `simp`.
 
 `bv_decide` is used in examples only: one declaration invokes it,
@@ -56,7 +57,11 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
 | `Goose/BCE/Parse.lean` | reading the compiler's certificate file |
 | `Goose/BCE/Examples.lean` | three certificates checked by `decide`, and the typings they give |
 | `BceCheck.lean` | `bcecheck`, the per-build checker |
+| `Goose/Noalias/Model.lean` | allocations and slice views, the compiler's root-class rule for `restrict`, the frame invariant, disjointness |
+| `Goose/Noalias/Restrict.lean` | a kernel language with an access trace, C11's `restrict` contract, and that it holds |
+| `Goose/Noalias/Examples.lean` | the rule on real call sites, and the overlapping call a vectorizer would get wrong |
 | `docs/bce-certificates.md` | the certificate format, what is checked, what is trusted, results |
+| `docs/noalias.md` | which slice parameters may be `restrict`, the theorems, what is trusted, the compiler patch |
 
 ### λG
 
@@ -369,6 +374,21 @@ docs/bce-certificates.md):
   256-element array) has no premise left given `c : u8`
   (`huffmanCert_premises`).
 
+`noalias` for slices (`Goose/Noalias/`, docs/noalias.md):
+
+- `disjoint_of_root_ne`: views of distinct allocations never overlap.
+- `call_inv`, `Reach.inv`: the compiler's rule (`argOK`) keeps the frame
+  invariant down every chain of calls from `main`, given that its placement
+  of each argument is faithful (`Faithful`, trusted).
+- `disjoint_of_reach`: a parameter the rule accepts views storage no other
+  parameter of the frame views.
+- `exclusive`, `restrict_contract`: a body that reaches memory only through
+  its parameters, its own arrays and globals accesses such a parameter's
+  storage only through it, so C11's `restrict` contract (6.7.3.1 ¶4) holds.
+- `addto_seq_ne_vec`, `overlap_breaks_contract`: on `addto(a[1..], a[..7])`,
+  which the rule refuses (`addto_overlap`), the vectorizer's order computes
+  something else and the contract fails.
+
 ## Phase 2
 
 In the suggested order:
@@ -415,7 +435,29 @@ In the suggested order:
    `__builtin_assume` or `assume_aligned`, each lets it optimize harder,
    and each is only sound if true: so each gets a Lean theorem (for
    example, "Goose's rules imply these two slices never overlap"). The
-   first: `noalias` for slices.
+   first: `noalias` for slices. **Done for slices; ranges and alignment
+   are next.** Goose's *language* gives no noalias: it has no aliasing or
+   exclusivity rules (spec §9.1), and `addto(a[1..], a[..7])` passes one
+   function a writable and a read-only view of one array that overlap.
+   What gives it is the compiler's per-root specialization, with one more
+   rule: an argument is noalias when it is a variable of the calling
+   activation, or the class of a caller's parameter that is itself
+   noalias, and apart from every other argument (`argOK`).
+   `disjoint_of_reach` proves that such a parameter's view is disjoint from
+   every other parameter's in every frame a run reaches, and
+   `restrict_contract` that a body reaching memory only through its
+   parameters, its own variables and globals meets C11's contract for
+   `restrict` (6.7.3.1) on it; by 6.7.3 ¶8, `restrict` then does not change
+   the program's meaning. The compiler's root tracking (`Faithful`) is
+   trusted, as item 3's premises are. A draft compiler patch
+   (`goose-noalias.git`, branch `noalias`) emits `restrict` on exactly those
+   slice parameters; it passes goose's test suite. On arm64 it pays where
+   an output slice holds a value the loop keeps updating (a matrix-vector
+   product's `y[i]`, 4-22%), does nothing measurable where clang already
+   vectorizes behind a run-time overlap check, and can lose (a 3-tap blur,
+   10-18% below 64K elements, where clang builds a slower recurrence); a
+   kernel goose itself inlines keeps nothing. docs/noalias.md has the
+   details.
 5. **Fixed-width integers and overflow obligations.** Signed operations
    gain the VC `MIN ≤ result ≤ MAX` (option (a)). Unsigned ones use
    wrapping semantics, decided by `bv_decide` (option (b)). Done, for
