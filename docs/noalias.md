@@ -277,7 +277,10 @@ the measurements, is `noalias-slices.md` beside it.
   global-rooted and a local-rooted copy of a function no longer merge,
   which `test/codegen/merged_specs.goose` checks.
 - `test/codegen/noalias_slices.goose`, with a check in `run_tests.py`: the
-  eight cases above and the accepted ones, parameter by parameter.
+  eight cases above and the accepted ones, parameter by parameter, plus a
+  recursive back edge that keeps the key's classes (stays `restrict`, by the
+  fixpoint), a function called both ways (merged, no `restrict`), and two
+  temporaries (not placed as variables of the activation: no `restrict`).
 
 On macOS arm64 (Apple clang 21), goose's suite (`run_tests.py --profile
 baseline --cc native --require-clang`) and `samples/run_samples.py` pass.
