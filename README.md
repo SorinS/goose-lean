@@ -18,8 +18,19 @@ With elan installed, Lake fetches the pinned toolchain on first use. The
 build must finish with no errors and no `sorry` warnings. No file uses
 `sorry`, `admit`, `axiom` or `native_decide`. `#print axioms` on the
 metatheorems (`soundness`, `progEnv_sat`, `program_soundness`, `erasure`,
-`erased_soundness`, and their cast-free forms) reports only `propext` and `Quot.sound`. The examples
-also use `Classical.choice`, through `omega` and `simp`.
+`erased_soundness`, and their cast-free forms) and on the bounds-check
+certificate checker's (`chain_sound`, `Check.sound`, `index_typed_of_cert`,
+`cast_sub_of_cert`, `cast_as_ann_of_cert`) reports only `propext` and
+`Quot.sound`. The examples also use `Classical.choice`, through `omega` and
+`simp`.
+
+`lake build` also builds `bcecheck`, which checks the bounds-check
+certificates the goose compiler writes:
+
+```sh
+goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
+.lake/build/bin/bcecheck prog.cert              # -v lists every record
+```
 
 ## What is modelled
 
@@ -31,6 +42,11 @@ also use `Classical.choice`, through `omega` and `simp`.
 | `Goose/Core/Soundness.lean` | frame, substitution and call lemmas, then type soundness |
 | `Goose/Core/Erasure.lean` | the erased language, `erase`, and the erasure theorems |
 | `Goose/Examples.lean` | the tutorial's page-7 VCs, then the same program over a real slice; `guard`; functions; index types and casts; all checked |
+| `Goose/BCE/Cert.lean` | bounds-check certificates in λG's logic, the checker `Check.ok`, and its soundness |
+| `Goose/BCE/Parse.lean` | reading the compiler's certificate file |
+| `Goose/BCE/Examples.lean` | three certificates checked by `decide`, and the typings they give |
+| `BceCheck.lean` | `bcecheck`, the per-build checker |
+| `docs/bce-certificates.md` | the certificate format, what is checked, what is trusted, results |
 
 ### λG
 
@@ -239,6 +255,22 @@ The worked examples (`Examples.lean`):
   `example`s on `[1, 2, 3]`: `at(s, 1) = 2`, and `at(s, 5)` aborts, in
   the checked and in the erased program alike.
 
+The bounds-check certificates (`Goose/BCE/Cert.lean`,
+docs/bce-certificates.md):
+
+- `chain_sound`: a chain of difference constraints `l ≤ b₁ + c₁, …,
+  bₖ ≤ r + cₖ` that holds gives `l ≤ r + Σcᵢ`.
+- `Check.sound`: if the checker accepts a certificate and its premises are
+  valid under `Γ`, the removed check's obligation (`inBounds a i` for an
+  index) is valid under `Γ`.
+- `index_typed_of_cert`: so `Δ; Γ ⊢ a[i] : int`, the derivation the erasure
+  theorems take. `cast_sub_of_cert`: a certified `x as u32 in a` is a
+  subtyping, and the cast can be an ascription, which erasure removes
+  (`cast_as_ann_of_cert`).
+- `forIndex_typed`, `idxIndex_typed` (`Goose/BCE/Examples.lean`): a `for`
+  header's certificate types `a[i]` under the header's conditions; an
+  index type's certificate has no premises left (`idx_cert_premises`).
+
 ## Phase 2
 
 In the suggested order:
@@ -258,6 +290,22 @@ In the suggested order:
    why, as the facts it used. A checker derived from the erasure theorem
    validates every removed check of every build, so that a removed check
    is safe because it is proved, not because the compiler is trusted.
+   The derivations are done; the premises are not.
+   A compiler patch (`--bce-cert FILE`, in goose-bce.git, branch
+   `bce-cert`) writes, for each removed check, its obligation and the chains
+   of difference constraints the analysis proved it with, each fact named
+   with where it came from. `bcecheck` validates every record with
+   `Check.ok`, whose soundness is `Check.sound`, stated in λG
+   (`index_typed_of_cert`). Over 399 programs, every one of the 10,424
+   removals is accepted (159 of them in unreachable code, certified as
+   contradictions). What is checked is the derivation: the analysis's
+   arithmetic is no longer trusted. What is not is the premises: that each
+   fact (a condition, a `for` header, an assignment, a join, an inferred
+   invariant, the aliasing behind each generation) holds where the check
+   is. λG discharges `0 ≤ len a` and an index type's bounds; the rest is
+   the compiler's premise extraction, trusted today. Relating it to λG's
+   typing needs loops, mutation and fixed-width integers (items 5 and 7).
+   docs/bce-certificates.md has the details.
 4. **Proved optimization hints for the C compiler, starting with `noalias`
    for slices.** Goose's rules on references, slices and resizes imply
    facts C compilers cannot infer (no aliasing; ranges and alignment from

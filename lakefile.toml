@@ -1,6 +1,10 @@
 name = "Goose"
 version = "0.1.0"
-defaultTargets = ["Goose"]
+defaultTargets = ["Goose", "bcecheck"]
 
 [[lean_lib]]
 name = "Goose"
+
+[[lean_exe]]
+name = "bcecheck"
+root = "BceCheck"

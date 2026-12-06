@@ -4,10 +4,14 @@ import Goose.Core.Typing
 import Goose.Core.Soundness
 import Goose.Core.Erasure
 import Goose.Examples
+import Goose.BCE.Cert
+import Goose.BCE.Parse
+import Goose.BCE.Examples
 
 /-!
 # goose-lean
 
 The Lean 4 development for Goose's refinement types: the core calculus λG,
-its type soundness and erasure theorems, and worked examples. See README.md.
+its type soundness and erasure theorems, worked examples, and the checker
+for the compiler's bounds-check certificates. See README.md.
 -/
