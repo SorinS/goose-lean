@@ -4,12 +4,13 @@
 The core calculus for Goose's refinement types, modelled on λ_RF from
 Jhala and Vazou, "Refinement Types: A Tutorial" (docs/2010.07763v1.pdf).
 
-* Base types are `int` (mathematical integers, goose-spring's spring.md §8 option (a)) and
-  `bool`.
+* Base types are `int` (mathematical integers, goose-spring's spring.md §8 option (a)),
+  `bool`, and `[]int`, slices of integers.
 * A refinement type `{ν : B | p}` pairs a base type with a predicate `p` of
-  quantifier-free linear integer arithmetic. The value variable `ν` has its
-  own constructors (`ITerm.vv`, `Pred.bvv`), so a refinement type binds
-  nothing and needs no substitution.
+  quantifier-free linear integer arithmetic, with `len` as an uninterpreted
+  measure on slices (QF-UFLIA, as in the tutorial). The value variable `ν`
+  has its own constructors (`ITerm.vv`, `ITerm.lenvv`, `Pred.bvv`), so a
+  refinement type binds nothing and needs no substitution.
 * Expressions are in A-normal form, as in λ_RF: the operands of primitives
   and the conditions of `if` and `guard` are atoms (a variable or a literal),
   so result refinements can name them (`ν = x + y`).
@@ -26,12 +27,16 @@ abbrev FName := String
 inductive BaseTy where
   | int
   | bool
+  /-- `[]int`: slices of integers -/
+  | slice
   deriving DecidableEq, Repr
 
-/-- Runtime values. Integers are mathematical integers. -/
+/-- Runtime values. Integers are mathematical integers. A slice is its list
+of elements; programs read slices and index them, they do not build them. -/
 inductive Val where
   | int (n : Int)
   | bool (b : Bool)
+  | slice (xs : List Int)
   deriving DecidableEq, Repr
 
 /-! ## The refinement logic -/
@@ -47,6 +52,10 @@ inductive ITerm where
   | sub (a b : ITerm)
   /-- multiplication by a constant only, to stay linear -/
   | mulc (k : Int) (a : ITerm)
+  /-- `len x`, the measure: the length of the slice variable `x` -/
+  | len (x : Var)
+  /-- `len ν`: the length of the value variable, read as a slice -/
+  | lenvv
   deriving DecidableEq, Repr
 
 /-- Predicates of the refinement logic (QF-LIA plus boolean variables). -/
@@ -105,7 +114,9 @@ inductive BinOp where
   deriving DecidableEq, Repr
 
 /-- Annotated (source) expressions. Annotations are refinement types: the
-ascription `e : T` and the signatures of the functions that `call` uses. -/
+ascription `e : T` and the signatures of the functions that `call` uses.
+`len a` and `a[i]` are the slice operations. Indexing can fail at run time
+(out of bounds); its typing rule carries the obligation `0 ≤ i ∧ i < len a`. -/
 inductive Expr where
   | atom (a : Atom)
   | binop (op : BinOp) (a b : Atom)
@@ -120,6 +131,10 @@ inductive Expr where
   | ann (e : Expr) (T : RType)
   /-- a call of a top-level, first-order function -/
   | call (f : FName) (args : List Atom)
+  /-- `len a`, the length of a slice -/
+  | len (a : Atom)
+  /-- `a[i]`, indexing a slice -/
+  | index (a i : Atom)
   deriving Repr
 
 /-- A function's refined signature. Parameter refinements and the result
@@ -166,6 +181,8 @@ def ITerm.fv : ITerm → List Var
   | .add a b => a.fv ++ b.fv
   | .sub a b => a.fv ++ b.fv
   | .mulc _ a => a.fv
+  | .len x => [x]
+  | .lenvv => []
 
 def Pred.fv : Pred → List Var
   | .tt | .ff | .bvv => []

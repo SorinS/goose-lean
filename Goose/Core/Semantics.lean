@@ -9,8 +9,8 @@ import Goose.Core.Syntax
 * Expressions have a total big-step evaluator, `Expr.eval`. Phase 1 has no
   recursion, so evaluation is a function. It returns `none` when evaluation
   goes wrong: a primitive applied to the wrong kind of value, division by
-  zero, a call of an unknown function or with the wrong number of arguments,
-  or a failed run-time check of an annotation.
+  zero, an index out of bounds, a call of an unknown function or with the
+  wrong number of arguments, or a failed run-time check of an annotation.
 * This is the *checked* semantics: every annotation is checked when it is
   reached (ascriptions, and each function's parameter and result
   refinements). Erasure (Goose/Core/Erasure.lean) removes the checks.
@@ -35,6 +35,7 @@ theorem Env.set_other (ρ : Env) {x y : Var} (v : Val) (h : y ≠ x) : ρ.set x 
 def Val.ty : Val → BaseTy
   | .int _ => .int
   | .bool _ => .bool
+  | .slice _ => .slice
 
 /-- The integer a value stands for in the logic. A boolean reads as `0`; the
 logic is unsorted, and well-typed programs never read a boolean as an
@@ -42,11 +43,20 @@ integer. -/
 def Val.toInt : Val → Int
   | .int n => n
   | .bool _ => 0
+  | .slice _ => 0
 
 /-- The boolean a value stands for in the logic; an integer reads as `false`. -/
 def Val.toBool : Val → Bool
   | .bool b => b
   | .int _ => false
+  | .slice _ => false
+
+/-- The measure `len`: a slice's length. Anything else reads as `0`, as
+with `toInt` and `toBool`. -/
+def Val.len : Val → Int
+  | .slice xs => xs.length
+  | .int _ => 0
+  | .bool _ => 0
 
 @[simp] theorem Val.ty_int (n : Int) : (Val.int n).ty = .int := rfl
 @[simp] theorem Val.ty_bool (b : Bool) : (Val.bool b).ty = .bool := rfl
@@ -54,11 +64,16 @@ def Val.toBool : Val → Bool
 @[simp] theorem Val.toInt_bool (b : Bool) : (Val.bool b).toInt = 0 := rfl
 @[simp] theorem Val.toBool_bool (b : Bool) : (Val.bool b).toBool = b := rfl
 @[simp] theorem Val.toBool_int (n : Int) : (Val.int n).toBool = false := rfl
+@[simp] theorem Val.ty_slice (xs : List Int) : (Val.slice xs).ty = .slice := rfl
+@[simp] theorem Val.len_slice (xs : List Int) : (Val.slice xs).len = xs.length := rfl
 
 theorem Val.ty_eq_int {v : Val} : v.ty = .int ↔ ∃ n, v = .int n := by
   cases v <;> simp [Val.ty]
 
 theorem Val.ty_eq_bool {v : Val} : v.ty = .bool ↔ ∃ b, v = .bool b := by
+  cases v <;> simp [Val.ty]
+
+theorem Val.ty_eq_slice {v : Val} : v.ty = .slice ↔ ∃ xs, v = .slice xs := by
   cases v <;> simp [Val.ty]
 
 /-! ## Denotation of the refinement logic -/
@@ -72,6 +87,8 @@ def ITerm.denote (ρ : Env) (v : Val) : ITerm → Int
   | .add a b => a.denote ρ v + b.denote ρ v
   | .sub a b => a.denote ρ v - b.denote ρ v
   | .mulc k a => k * a.denote ρ v
+  | .len x => (ρ x).len
+  | .lenvv => v.len
 
 /-- `Pred.denote ρ v p`: the proposition `p` denotes. -/
 def Pred.denote (ρ : Env) (v : Val) : Pred → Prop
@@ -158,6 +175,18 @@ def BinOp.eval : BinOp → Val → Val → Option Val
   | .le, .int a, .int b => some (.bool (decide (a ≤ b)))
   | _, _, _ => none
 
+/-- `len a`: the length of a slice; `none` on anything else. -/
+def Val.length? : Val → Option Val
+  | .slice xs => some (.int xs.length)
+  | _ => none
+
+/-- `a[i]`: the `i`-th element of a slice. `none` when `i` is out of bounds
+(`i < 0` or `len a ≤ i`), or on the wrong kind of value. -/
+def Val.index : Val → Val → Option Val
+  | .slice xs, .int n =>
+    if h : 0 ≤ n ∧ n.toNat < xs.length then some (.int xs[n.toNat]) else none
+  | _, _ => none
+
 /-- Semantic function environments: what each defined function computes. -/
 abbrev FEnv := FName → Option (List Val → Option Val)
 
@@ -190,17 +219,19 @@ def Expr.eval (φ : FEnv) (ρ : Env) : Expr → Option Val
     match c.eval ρ with
     | .bool true => e₁.eval φ ρ
     | .bool false => e₂.eval φ ρ
-    | .int _ => none
+    | _ => none
   | .guard c eElse rest =>
     match c.eval ρ with
     | .bool true => rest.eval φ ρ
     | .bool false => eElse.eval φ ρ
-    | .int _ => none
+    | _ => none
   | .ann e T =>
     match e.eval φ ρ with
     | some v => if T.denote ρ v then some v else none
     | none => none
   | .call f args => φ.call f (args.map (Atom.eval ρ))
+  | .len a => (a.eval ρ).length?
+  | .index a i => (a.eval ρ).index (i.eval ρ)
 
 /-- A function's checked semantics: check the arity and the parameter
 refinements, run the body, check the result refinement. -/

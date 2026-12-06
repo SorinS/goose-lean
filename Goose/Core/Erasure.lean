@@ -15,6 +15,11 @@ erasure of annotated programs, and proves:
   agree exactly. No check that erasure removed could have failed.
 * `erased_soundness`: so the erased program, the one that runs, evaluates to
   a value of the expression's refined type.
+
+The bounds check of `a[i]` is not an annotation: it is a run-time trap, like
+division by zero, and the erased language keeps it (`Val.index` is shared by
+both evaluators). What the refinement buys is `erased_soundness`: in a
+well-typed program the check never fires.
 -/
 
 namespace Goose.Core
@@ -27,6 +32,8 @@ inductive UExpr where
   | ite (c : Atom) (e₁ e₂ : UExpr)
   | guard (c : Atom) (eElse rest : UExpr)
   | call (f : FName) (args : List Atom)
+  | len (a : Atom)
+  | index (a i : Atom)
   deriving Repr
 
 /-- Erased function definitions: parameter names only, no refinements. -/
@@ -49,13 +56,15 @@ def UExpr.eval (φ : FEnv) (ρ : Env) : UExpr → Option Val
     match c.eval ρ with
     | .bool true => e₁.eval φ ρ
     | .bool false => e₂.eval φ ρ
-    | .int _ => none
+    | _ => none
   | .guard c eElse rest =>
     match c.eval ρ with
     | .bool true => rest.eval φ ρ
     | .bool false => eElse.eval φ ρ
-    | .int _ => none
+    | _ => none
   | .call f args => φ.call f (args.map (Atom.eval ρ))
+  | .len a => (a.eval ρ).length?
+  | .index a i => (a.eval ρ).index (i.eval ρ)
 
 /-- An erased function checks only its arity. -/
 def UFnDef.run (φ : FEnv) (d : UFnDef) (vs : List Val) : Option Val :=
@@ -75,6 +84,8 @@ def Expr.erase : Expr → UExpr
   | .guard c eElse rest => .guard c eElse.erase rest.erase
   | .ann e _ => e.erase
   | .call f args => .call f args
+  | .len a => .len a
+  | .index a i => .index a i
 
 def FnDef.erase (d : FnDef) : UFnDef := ⟨d.params.map Prod.fst, d.body.erase⟩
 
@@ -120,6 +131,8 @@ theorem eval_erase_of_eval {φc φe : FEnv} (hr : φc.Refines φe) :
       · cases h
     · cases h
   | .call f args, ρ, v, h => hr f _ v h
+  | .len _, _, _, h => h
+  | .index _ _, _, _, h => h
 
 /-- A program's checked functions refine its erased ones. -/
 theorem progEnv_refines : ∀ (P : Program), (progEnv P).Refines (uprogEnv P.erase)

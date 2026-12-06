@@ -12,6 +12,9 @@ The judgement `HasType Δ Γ e T`, written `Δ; Γ ⊢ e : T`.
   `Γ`. Lean's own logic plays the part of the SMT solver; for the QF-LIA
   fragment, `omega` decides such goals with kernel-checked proofs.
 * The rules are declarative, with a subsumption rule, as in λ_RF.
+* `len` is a measure: `len a : {ν:int | ν = len a}`, and indexing `a[i]`
+  carries the obligation `Γ ⊨ 0 ≤ i ∧ i < len a`, as division carries
+  `b ≠ 0`.
 -/
 
 namespace Goose.Core
@@ -29,10 +32,20 @@ def Atom.pred : Atom → Pred
   | .bool b => if b then .tt else .ff
   | .int _ => .ff
 
-/-- Selfification: `ν = a` for integers, `ν ↔ a` for booleans. -/
+/-- The logic term for the length of a slice atom. Only variables can be
+slices; a literal's length reads as `0`, as `Val.len` reads it. -/
+def Atom.lenTerm : Atom → ITerm
+  | .var x => .len x
+  | .int _ => .const 0
+  | .bool _ => .const 0
+
+/-- Selfification: `ν = a` for integers, `ν ↔ a` for booleans. The logic
+has no equality on slices, so a slice is selfified through its measure:
+`len ν = len a`. -/
 def selfPred : BaseTy → Atom → Pred
   | .int, a => .eq .vv a.term
   | .bool, a => .iff .bvv a.pred
+  | .slice, a => .eq .lenvv a.lenTerm
 
 /-- The most precise type of an atom of base type `B`: `{ν : B | ν = a}`. -/
 def selfTy (B : BaseTy) (a : Atom) : RType := ⟨B, selfPred B a⟩
@@ -57,6 +70,9 @@ def BinOp.pre : BinOp → Atom → Atom → Pred
   | .div, _, b => .not (.eq b.term (.const 0))
   | _, _, _ => .tt
 
+/-- The precondition of indexing `a[i]`: `0 ≤ i ∧ i < len a`. -/
+def inBounds (a i : Atom) : Pred := .and (.le (.const 0) i.term) (.lt i.term a.lenTerm)
+
 /-- The result type of a primitive, in terms of its operands. -/
 def BinOp.resTy : BinOp → Atom → Atom → RType
   | .add, a, b => ⟨.int, .eq .vv (.add a.term b.term)⟩
@@ -78,6 +94,8 @@ def ITerm.subst (σ : Var → Atom) : ITerm → ITerm
   | .add a b => .add (a.subst σ) (b.subst σ)
   | .sub a b => .sub (a.subst σ) (b.subst σ)
   | .mulc k a => .mulc k (a.subst σ)
+  | .len x => (σ x).lenTerm
+  | .lenvv => .lenvv
 
 def Pred.subst (σ : Var → Atom) : Pred → Pred
   | .tt => .tt
@@ -156,6 +174,16 @@ inductive HasType (Δ : Sigs) : Ctx → Expr → RType → Prop where
       (s.params.map Prod.fst).Nodup →
       ArgsOk Γ (substOf (s.params.map Prod.fst) args) args s.params →
       HasType Δ Γ (.call f args) (s.ret.subst (substOf (s.params.map Prod.fst) args))
+  /-- `len a`: exactly the measure. -/
+  | len {Γ a} :
+      AtomTy Γ a .slice →
+      HasType Δ Γ (.len a) ⟨.int, .eq .vv a.lenTerm⟩
+  /-- `a[i]`: the index must be proved in bounds. The logic says nothing about
+  a slice's elements, so the element is a plain `int`. -/
+  | index {Γ a i} :
+      AtomTy Γ a .slice → AtomTy Γ i .int →
+      Valid Γ (inBounds a i) →
+      HasType Δ Γ (.index a i) (.plain .int)
 
 /-! ## Programs -/
 

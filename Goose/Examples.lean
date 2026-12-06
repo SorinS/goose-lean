@@ -4,10 +4,14 @@ import Goose.Core.Erasure
 # Worked examples, checked by Lean
 
 1. The verification conditions on page 7 of the tutorial, for reading the
-   last element of an array. Slices are phase 2, so `len` is an integer
-   variable with `0 ≤ len`. With precondition `0 ≤ len` the VC is not valid
-   (counterexample `len = 0`); with `0 < len` it is, by `omega`. Both are
-   shown as plain propositions, then inside λG.
+   last element of an array. First as the tutorial states them, over an
+   uninterpreted sort of arrays with an uninterpreted `length`: with the
+   precondition `0 ≤ length x` the VC is not valid (counterexample
+   `length x = 0`); with `0 < length x` it is, by `omega`. Then inside λG,
+   with a real slice and a real index `a[i]`: the program type-checks when
+   `0 < len a`, or under a guard on it, and is rejected when only
+   `0 ≤ len a` is known. Last, a function that returns an index into its
+   argument, and a caller that uses it.
 2. `guard`: after `guard n > 0 else { … }`, `n - 1` has type `{ν:int | ν ≥ 0}`;
    without the guard it does not.
 3. Functions: the tutorial's `inc` and `inc2` (its Ex3 and Ex4), and a
@@ -24,106 +28,279 @@ open Goose.Core
 
 /-! ## 1. The tutorial's page-7 verification conditions -/
 
-/-- The tutorial's constraint `c`: from `0 ≤ len`, `n = len` and `i = n - 1`,
-conclude `0 ≤ i ∧ i < len`. -/
+/-- The tutorial's constraint `c`: for every array `x`, from
+`0 ≤ length x`, `n = length x` and `i = n - 1`, conclude
+`0 ≤ i ∧ i < length x`. The sort of arrays and `length` are uninterpreted,
+so they are quantified over. -/
 def vcWeak : Prop :=
-  ∀ len : Int, 0 ≤ len → ∀ n : Int, n = len → ∀ i : Int, i = n - 1 → 0 ≤ i ∧ i < len
+  ∀ (Arr : Type) (length : Arr → Int) (x : Arr), 0 ≤ length x →
+    ∀ n : Int, n = length x → ∀ i : Int, i = n - 1 → 0 ≤ i ∧ i < length x
 
-/-- The tutorial's constraint `c'`: the same with `0 < len`. -/
+/-- The tutorial's constraint `c'`: the same with `0 < length x`. -/
 def vcStrong : Prop :=
-  ∀ len : Int, 0 < len → ∀ n : Int, n = len → ∀ i : Int, i = n - 1 → 0 ≤ i ∧ i < len
+  ∀ (Arr : Type) (length : Arr → Int) (x : Arr), 0 < length x →
+    ∀ n : Int, n = length x → ∀ i : Int, i = n - 1 → 0 ≤ i ∧ i < length x
 
-/-- `c` is not valid: `len = 0`, `n = 0`, `i = -1` is a counterexample. -/
+/-- `c` is not valid: `length x = 0`, `n = 0`, `i = -1` is a counterexample. -/
 theorem vcWeak_invalid : ¬ vcWeak := fun h => by
-  have := h 0 (by decide) 0 rfl (-1) rfl
+  have := h Unit (fun _ => 0) () (by decide) 0 rfl (-1) rfl
   omega
 
-/-- `c'` is valid, by `omega`. -/
+/-- `c'` is valid, by `omega`: `length x` is just an integer to it. -/
 theorem vcStrong_valid : vcStrong := by
-  intro len _ n _ i _
+  intro _ _ _ _ n _ i _
   omega
 
 /-! ### The same program in λG
 
 ```
-let n = len;
+let n = len a;
 let i = n - 1;
-(i : {ν:int | 0 ≤ ν ∧ ν < len})
+a[i]
 ```
 -/
 
 /-- No functions. -/
 abbrev noFns : Program := []
 
-/-- `{ν:int | 0 ≤ ν ∧ ν < len}`: an index into something of length `len`. -/
-def idxTy : RType := ⟨.int, .and (.le (.const 0) .vv) (.lt .vv (.var "len"))⟩
-
 def lastIdx : Expr :=
-  .let_ "n" (.atom (.var "len"))
+  .let_ "n" (.len (.var "a"))
     (.let_ "i" (.binop .sub (.var "n") (.int 1))
-      (.ann (.atom (.var "i")) idxTy))
+      (.index (.var "a") (.var "i")))
 
-def lenNonneg : RType := ⟨.int, .le (.const 0) .vv⟩
-def lenPos : RType := ⟨.int, .lt (.const 0) .vv⟩
+/-- `{ν:[]int | 0 ≤ len ν}`: all that is known of a slice for nothing. -/
+def lenNonneg : RType := ⟨.slice, .le (.const 0) .lenvv⟩
 
-/-- The context at the ascription, given `len`'s type. -/
-def lastIdxCtx (lenTy : RType) : Ctx :=
+/-- `{ν:[]int | 0 < len ν}`: a non-empty slice. -/
+def lenPos : RType := ⟨.slice, .lt (.const 0) .lenvv⟩
+
+/-- The type of `len a`. -/
+def lenOfA : RType := ⟨.int, .eq .vv (.len "a")⟩
+
+/-- The context at the index, given `a`'s type. -/
+def lastIdxCtx (aTy : RType) : Ctx :=
   [.bind "i" (BinOp.sub.resTy (.var "n") (.int 1)),
-   .bind "n" (selfTy .int (.var "len")),
-   .bind "len" lenTy]
+   .bind "n" lenOfA,
+   .bind "a" aTy]
 
-/-- The VC of the ascription, as the subtyping judgement generates it, is not
-valid when `0 ≤ len`: the tutorial's counterexample. -/
+/-- The VC of the index, as the typing rule generates it, is not valid when
+`0 ≤ len a`: the tutorial's counterexample, with `a` empty. -/
 theorem lastIdx_vc_weak_invalid :
-    ¬ Sub (lastIdxCtx lenNonneg) (selfTy .int (.var "i")) idxTy := by
-  intro ⟨_, h⟩
-  let ρ : Env := fun x => if x = "i" then .int (-1) else .int 0
-  have hρ : Ctx.holds ρ (lastIdxCtx lenNonneg) := by
-    simp [ρ, lastIdxCtx, lenNonneg, Ctx.holds, Entry.holds, RType.denote, BinOp.resTy, selfTy,
-      selfPred, Pred.denote, ITerm.denote, Atom.term, Val.ty]
-  have := h ρ (.int (-1)) hρ (by
-    simp [ρ, RType.denote, selfTy, selfPred, Pred.denote, ITerm.denote, Atom.term, Val.ty])
-  simp [ρ, idxTy, RType.denote, Pred.denote, ITerm.denote] at this
+    ¬ Valid (lastIdxCtx lenNonneg) (inBounds (.var "a") (.var "i")) := by
+  intro h
+  let ρ : Env := fun x => if x = "i" then .int (-1) else if x = "a" then .slice [] else .int 0
+  have hρ : Ctx.holds ρ (lastIdxCtx lenNonneg) := by decide
+  have := h ρ hρ
+  revert this
+  decide
 
-/-- With `0 < len`, the VC is valid, by `omega`. -/
+/-- With `0 < len a`, the VC is valid, by `omega`. -/
 theorem lastIdx_vc_strong_valid :
-    Sub (lastIdxCtx lenPos) (selfTy .int (.var "i")) idxTy := by
-  refine ⟨rfl, fun ρ v hρ hv => ?_⟩
-  simp [lastIdxCtx, lenPos, Ctx.holds, Entry.holds, RType.denote, BinOp.resTy, selfTy,
-    selfPred, Pred.denote, ITerm.denote, Atom.term] at hρ hv
-  simp only [idxTy, RType.denote, Pred.denote, ITerm.denote]
-  exact ⟨hv.1, by omega, by omega⟩
+    Valid (lastIdxCtx lenPos) (inBounds (.var "a") (.var "i")) := by
+  intro ρ hρ
+  simp [lastIdxCtx, lenPos, lenOfA, Ctx.holds, Entry.holds, RType.denote, BinOp.resTy,
+    Pred.denote, ITerm.denote, Atom.term] at hρ
+  simp only [inBounds, Atom.term, Atom.lenTerm, Pred.denote, ITerm.denote]
+  omega
 
-/-- With `0 < len`, the program type-checks. -/
+/-- With `0 < len a`, the program type-checks: `a[i]` is in bounds. -/
 theorem lastIdx_typed :
-    HasType (progSigs noFns) [.bind "len" lenPos] lastIdx idxTy := by
-  apply HasType.let_ (T₁ := selfTy .int (.var "len"))
-  · exact HasType.atom (AtomTy.var (T := lenPos) (by simp))
+    HasType (progSigs noFns) [.bind "a" lenPos] lastIdx (.plain .int) := by
+  apply HasType.let_ (T₁ := lenOfA)
+  · exact HasType.len (AtomTy.var (T := lenPos) (by simp))
   · simp [Ctx.fv, Entry.fv, RType.fv, lenPos, Pred.fv, ITerm.fv]
-  · simp [RType.fv, selfTy, selfPred, Pred.fv, ITerm.fv, Atom.term]
-  · simp [RType.fv, idxTy, Pred.fv, ITerm.fv]
+  · simp [RType.fv, lenOfA, Pred.fv, ITerm.fv]
+  · simp [RType.fv, RType.plain, Pred.fv]
   apply HasType.let_ (T₁ := BinOp.sub.resTy (.var "n") (.int 1))
-  · exact HasType.binop (AtomTy.var (T := selfTy .int (.var "len")) (by simp)) AtomTy.int
-      (fun _ _ => trivial)
-  · simp [Ctx.fv, Entry.fv, RType.fv, lenPos, selfTy, selfPred, Atom.term, Pred.fv, ITerm.fv]
+  · exact HasType.binop (AtomTy.var (T := lenOfA) (by simp)) AtomTy.int (fun _ _ => trivial)
+  · simp [Ctx.fv, Entry.fv, RType.fv, lenPos, lenOfA, Pred.fv, ITerm.fv]
   · simp [RType.fv, BinOp.resTy, Atom.term, Pred.fv, ITerm.fv]
-  · simp [RType.fv, idxTy, Pred.fv, ITerm.fv]
-  apply HasType.ann
-  exact HasType.sub
-    (HasType.atom (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp)))
+  · simp [RType.fv, RType.plain, Pred.fv]
+  exact HasType.index (AtomTy.var (T := lenPos) (by simp))
+    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp))
     lastIdx_vc_strong_valid
 
-/-- With only `0 ≤ len`, the program does not type-check: there is no
-derivation at all, by soundness at `len = 0`. -/
+/-- With only `0 ≤ len a`, the program does not type-check: there is no
+derivation at all, by soundness at the empty slice, where `a[i]` is out of
+bounds. -/
 theorem lastIdx_rejected :
-    ¬ HasType (progSigs noFns) [.bind "len" lenNonneg] lastIdx idxTy := by
+    ¬ HasType (progSigs noFns) [.bind "a" lenNonneg] lastIdx (.plain .int) := by
   intro h
-  have hρ : Ctx.holds (fun _ => .int 0) [.bind "len" lenNonneg] := by
-    simp [Ctx.holds, Entry.holds, lenNonneg, RType.denote, Pred.denote, ITerm.denote, Val.ty]
+  have hρ : Ctx.holds (fun _ => .slice []) [.bind "a" lenNonneg] := by decide
   obtain ⟨v, hv, _⟩ := program_soundness (P := noFns) trivial h hρ
-  have : lastIdx.eval (progEnv noFns) (fun _ => .int 0) = none := by decide
+  have : lastIdx.eval (progEnv noFns) (fun _ => .slice []) = none := by decide
   rw [this] at hv
   cases hv
+
+/-! ### With a guard instead of a precondition
+
+```
+let n = len a;
+let c = 0 < n;
+guard c else { 0 };
+let i = n - 1;
+a[i]
+```
+-/
+
+def lastOr : Expr :=
+  .let_ "n" (.len (.var "a"))
+    (.let_ "c" (.binop .lt (.int 0) (.var "n"))
+      (.guard (.var "c") (.atom (.int 0))
+        (.let_ "i" (.binop .sub (.var "n") (.int 1))
+          (.index (.var "a") (.var "i")))))
+
+def nPosTy : RType := BinOp.lt.resTy (.int 0) (.var "n")
+
+/-- The context at the index: `a` is any slice, and the guard has added `c`. -/
+def lastOrCtx : Ctx :=
+  [.bind "i" (BinOp.sub.resTy (.var "n") (.int 1)),
+   .cond (Atom.pred (.var "c")),
+   .bind "c" nPosTy,
+   .bind "n" lenOfA,
+   .bind "a" (.plain .slice)]
+
+/-- With no precondition on `a`, the guard alone makes `a[i]` safe. -/
+theorem lastOr_typed :
+    HasType (progSigs noFns) [.bind "a" (.plain .slice)] lastOr (.plain .int) := by
+  apply HasType.let_ (T₁ := lenOfA)
+  · exact HasType.len (AtomTy.var (T := .plain .slice) (by simp))
+  · simp [Ctx.fv, Entry.fv, RType.fv, RType.plain, Pred.fv]
+  · simp [RType.fv, lenOfA, Pred.fv, ITerm.fv]
+  · simp [RType.fv, RType.plain, Pred.fv]
+  apply HasType.let_ (T₁ := nPosTy)
+  · exact HasType.binop AtomTy.int (AtomTy.var (T := lenOfA) (by simp)) (fun _ _ => trivial)
+  · simp [Ctx.fv, Entry.fv, RType.fv, RType.plain, lenOfA, Pred.fv, ITerm.fv]
+  · simp [nPosTy, RType.fv, BinOp.resTy, Pred.iff, Atom.term, Pred.fv, ITerm.fv]
+  · simp [RType.fv, RType.plain, Pred.fv]
+  apply HasType.guard (AtomTy.var (T := nPosTy) (by simp))
+  · exact HasType.sub (HasType.atom AtomTy.int) ⟨rfl, fun _ _ _ hv => ⟨hv.1, trivial⟩⟩
+  apply HasType.let_ (T₁ := BinOp.sub.resTy (.var "n") (.int 1))
+  · exact HasType.binop (AtomTy.var (T := lenOfA) (by simp)) AtomTy.int (fun _ _ => trivial)
+  · simp [Ctx.fv, Entry.fv, RType.fv, RType.plain, lenOfA, nPosTy, BinOp.resTy, Pred.iff,
+      Atom.pred, Atom.term, Pred.fv, ITerm.fv]
+  · simp [RType.fv, BinOp.resTy, Atom.term, Pred.fv, ITerm.fv]
+  · simp [RType.fv, RType.plain, Pred.fv]
+  refine HasType.index (AtomTy.var (T := .plain .slice) (by simp))
+    (AtomTy.var (T := BinOp.sub.resTy (.var "n") (.int 1)) (by simp)) (fun ρ hρ => ?_)
+  simp [lenOfA, nPosTy, Ctx.holds, Entry.holds, RType.denote, RType.plain, BinOp.resTy,
+    Atom.pred, Atom.term, Pred.denote, Pred.denote_iff, ITerm.denote] at hρ
+  have hn := hρ.2.2.1.2.1 hρ.2.1
+  simp only [inBounds, Atom.term, Atom.lenTerm, Pred.denote, ITerm.denote]
+  omega
+
+/-- Run it: the last element of `[1, 2, 3]`, and `0` for the empty slice. -/
+example : lastOr.eval (progEnv noFns) (fun _ => .slice [1, 2, 3]) = some (.int 3) := by
+  decide
+example : lastOr.eval (progEnv noFns) (fun _ => .slice []) = some (.int 0) := by
+  decide
+
+/-! ### An index returned by a function
+
+```
+fn lastIndex(a: {ν:[]int | 0 < len ν}) -> {ν:int | 0 ≤ ν ∧ ν < len a} {
+  let n = len a; n - 1
+}
+fn last(b: {ν:[]int | 0 < len ν}) -> int { let j = lastIndex(b); b[j] }
+```
+
+At the call, `lastIndex`'s result type is instantiated with `a := b`, so the
+measure `len a` becomes `len b`, which is what `b[j]` needs.
+-/
+
+def lastIndexDef : FnDef where
+  params := [("a", lenPos)]
+  ret := ⟨.int, .and (.le (.const 0) .vv) (.lt .vv (.len "a"))⟩
+  body := .let_ "n" (.len (.var "a")) (.binop .sub (.var "n") (.int 1))
+
+def lastDef : FnDef where
+  params := [("b", lenPos)]
+  ret := .plain .int
+  body := .let_ "j" (.call "lastIndex" [.var "b"]) (.index (.var "b") (.var "j"))
+
+/-- Newest first: `last` calls `lastIndex`. -/
+def sliceProg : Program := [("last", lastDef), ("lastIndex", lastIndexDef)]
+
+theorem lastIndexDef_typed :
+    HasType (progSigs []) lastIndexDef.sig.ctx lastIndexDef.body lastIndexDef.ret := by
+  apply HasType.let_ (T₁ := lenOfA)
+  · exact HasType.len (AtomTy.var (T := lenPos) (by simp [lastIndexDef, FnDef.sig, Sig.ctx]))
+  · simp [lastIndexDef, FnDef.sig, Sig.ctx, Ctx.fv, Entry.fv, RType.fv, lenPos, Pred.fv,
+      ITerm.fv]
+  · simp [RType.fv, lenOfA, Pred.fv, ITerm.fv]
+  · simp [lastIndexDef, RType.fv, Pred.fv, ITerm.fv]
+  refine HasType.sub
+    (HasType.binop (AtomTy.var (T := lenOfA) (by simp)) AtomTy.int (fun _ _ => trivial))
+    ⟨rfl, fun ρ v hρ hv => ?_⟩
+  simp [lastIndexDef, FnDef.sig, Sig.ctx, lenOfA, lenPos, Ctx.holds, Entry.holds,
+    RType.denote, Pred.denote, ITerm.denote] at hρ
+  simp [BinOp.resTy, RType.denote, Pred.denote, ITerm.denote, Atom.term] at hv
+  simp only [lastIndexDef, RType.denote, Pred.denote, ITerm.denote]
+  exact ⟨hv.1, by omega, by omega⟩
+
+/-- The type of `lastIndex(b)`: `lastIndex`'s result with `a := b`. -/
+def jTy : RType := lastIndexDef.ret.subst (substOf ["a"] [.var "b"])
+
+theorem lastDef_typed :
+    HasType (progSigs [("lastIndex", lastIndexDef)]) lastDef.sig.ctx lastDef.body
+      lastDef.ret := by
+  apply HasType.let_ (T₁ := jTy)
+  · exact HasType.call (s := lastIndexDef.sig) (by simp [progSigs])
+      (by simp [lastIndexDef, FnDef.sig]) (by
+        refine ⟨AtomTy.var (T := lenPos) (by simp [lastDef, FnDef.sig, Sig.ctx]),
+          ⟨rfl, fun ρ v hρ hv => ?_⟩, trivial⟩
+        simp [lastDef, FnDef.sig, Sig.ctx, lenPos, Ctx.holds, Entry.holds, RType.denote,
+          Pred.denote, ITerm.denote] at hρ
+        simp [lenPos, selfTy, selfPred, RType.denote, Pred.denote, ITerm.denote,
+          Atom.lenTerm] at hv
+        simp only [lastIndexDef, FnDef.sig, lenPos, RType.subst, Pred.subst, ITerm.subst,
+          RType.denote, Pred.denote, ITerm.denote]
+        exact ⟨hv.1, by omega⟩)
+  · simp [lastDef, FnDef.sig, Sig.ctx, Ctx.fv, Entry.fv, RType.fv, lenPos, Pred.fv, ITerm.fv]
+  · simp [jTy, lastIndexDef, RType.fv, RType.subst, Pred.subst, ITerm.subst, substOf, lookupD,
+      Atom.lenTerm, Pred.fv, ITerm.fv]
+  · simp [lastDef, RType.fv, RType.plain, Pred.fv]
+  refine HasType.index (AtomTy.var (T := lenPos) (by simp [lastDef, FnDef.sig, Sig.ctx]))
+    (AtomTy.var (T := jTy) (by simp)) (fun ρ hρ => ?_)
+  simp [jTy, lastIndexDef, lastDef, FnDef.sig, Sig.ctx, lenPos, RType.subst, Pred.subst,
+    ITerm.subst, substOf, lookupD, Atom.lenTerm, Ctx.holds, Entry.holds, RType.denote,
+    Pred.denote, ITerm.denote] at hρ
+  simp only [inBounds, Atom.term, Atom.lenTerm, Pred.denote, ITerm.denote]
+  omega
+
+theorem sliceProg_ok : ProgOK sliceProg :=
+  ⟨⟨trivial, by simp [lastIndexDef], lastIndexDef_typed⟩, by simp [lastDef], lastDef_typed⟩
+
+/-- A caller with a non-empty slice `s` gets an `int` back from the erased
+program, which checks no refinement. -/
+theorem last_erased {ρ : Env} (hρ : Ctx.holds ρ [.bind "s" lenPos]) :
+    ∃ v, (UExpr.call "last" [.var "s"]).eval (uprogEnv sliceProg.erase) ρ = some v ∧
+      (RType.plain .int).denote ρ v := by
+  have h : HasType (progSigs sliceProg) [.bind "s" lenPos] (.call "last" [.var "s"])
+      ((RType.plain .int).subst (substOf ["b"] [.var "s"])) :=
+    HasType.call (s := lastDef.sig) (by simp [progSigs, sliceProg])
+      (by simp [lastDef, FnDef.sig]) (by
+        refine ⟨AtomTy.var (T := lenPos) (by simp), ⟨rfl, fun ρ v hρ hv => ?_⟩, trivial⟩
+        simp [lenPos, Ctx.holds, Entry.holds, RType.denote, Pred.denote, ITerm.denote] at hρ
+        simp [lenPos, selfTy, selfPred, RType.denote, Pred.denote, ITerm.denote,
+          Atom.lenTerm] at hv
+        simp only [lastDef, FnDef.sig, lenPos, RType.subst, Pred.subst, ITerm.subst,
+          RType.denote, Pred.denote, ITerm.denote]
+        exact ⟨hv.1, by omega⟩)
+  exact erased_soundness sliceProg_ok h hρ
+
+/-- Run it: `last([1, 2, 3]) = 3`. On the empty slice the checked semantics
+refuses the call (its precondition fails), and the erased program, which
+checks no precondition, goes wrong at `b[-1]`: the bounds trap is real, and
+only the refinement rules it out. -/
+example : (Expr.call "last" [.var "s"]).eval (progEnv sliceProg)
+    (fun _ => .slice [1, 2, 3]) = some (.int 3) := by
+  decide
+example : (Expr.call "last" [.var "s"]).eval (progEnv sliceProg) (fun _ => .slice []) = none := by
+  decide
+example : (UExpr.call "last" [.var "s"]).eval (uprogEnv sliceProg.erase)
+    (fun _ => .slice []) = none := by
+  decide
 
 /-! ## 2. `guard`
 

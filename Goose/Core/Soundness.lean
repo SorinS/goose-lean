@@ -5,7 +5,8 @@ import Goose.Core.Typing
 
 Soundness is stated semantically, for the total big-step evaluator: if
 `Δ; Γ ⊢ e : {ν : B | p}` and `ρ ⊨ Γ`, then `e` evaluates (no primitive goes
-wrong, no division by zero, no annotation check fails) to a value of base
+wrong, no division by zero, no index out of bounds, no annotation check
+fails) to a value of base
 type `B` that satisfies `p` in `ρ`. Phase 1 has no recursion, so every
 program terminates and the big-step statement already rules out stuck
 states; progress and preservation over a small-step semantics would say
@@ -37,6 +38,8 @@ theorem ITerm.denote_congr {ρ₁ ρ₂ : Env} {v : Val} :
   | .mulc _ a, h => by
     simp only [ITerm.denote]
     rw [ITerm.denote_congr a (fun y hy => h y (by simp [ITerm.fv, hy]))]
+  | .len x, h => by simp [ITerm.denote, h x (by simp [ITerm.fv])]
+  | .lenvv, _ => rfl
 
 theorem Pred.denote_congr {ρ₁ ρ₂ : Env} {v : Val} :
     ∀ (p : Pred), (∀ y ∈ p.fv, ρ₁ y = ρ₂ y) → (p.denote ρ₁ v ↔ p.denote ρ₂ v)
@@ -100,6 +103,10 @@ theorem Atom.term_denote (ρ : Env) (v : Val) :
     ∀ (a : Atom), a.term.denote ρ v = (a.eval ρ).toInt
   | .var _ | .int _ | .bool _ => rfl
 
+theorem Atom.lenTerm_denote (ρ : Env) (v : Val) :
+    ∀ (a : Atom), a.lenTerm.denote ρ v = (a.eval ρ).len
+  | .var _ | .int _ | .bool _ => rfl
+
 theorem Atom.pred_denote (ρ : Env) (v : Val) :
     ∀ (a : Atom), a.pred.denote ρ v ↔ (a.eval ρ).toBool = true
   | .var _ => Iff.rfl
@@ -115,6 +122,7 @@ theorem selfTy_sound {a : Atom} {B : BaseTy} {ρ : Env} (h : (a.eval ρ).ty = B)
     simp only [selfTy, selfPred]
     rw [Pred.denote_iff, Atom.pred_denote]
     exact Iff.rfl
+  | slice => simp [selfTy, selfPred, Pred.denote, ITerm.denote, Atom.lenTerm_denote]
 
 /-! ## Primitives -/
 
@@ -156,6 +164,28 @@ theorem binop_sound {Γ : Ctx} {op : BinOp} {a b : Atom} {ρ : Env}
     rw [Pred.denote_iff]
     simp [Pred.denote, ta, tb]
 
+/-! ## Slices -/
+
+theorem len_sound {Γ : Ctx} {a : Atom} {ρ : Env} (ha : AtomTy Γ a .slice)
+    (hρ : Ctx.holds ρ Γ) :
+    ∃ v, (a.eval ρ).length? = some v ∧ RType.denote ⟨.int, .eq .vv a.lenTerm⟩ ρ v := by
+  obtain ⟨xs, hxs⟩ := Val.ty_eq_slice.1 (ha.sound hρ)
+  refine ⟨.int xs.length, by rw [hxs]; rfl, rfl, ?_⟩
+  simp [Pred.denote, ITerm.denote, Atom.lenTerm_denote, hxs]
+
+/-- An index proved in bounds is in bounds: `a[i]` does not go wrong. -/
+theorem index_sound {Γ : Ctx} {a i : Atom} {ρ : Env} (ha : AtomTy Γ a .slice)
+    (hi : AtomTy Γ i .int) (hpre : Valid Γ (inBounds a i)) (hρ : Ctx.holds ρ Γ) :
+    ∃ v, (a.eval ρ).index (i.eval ρ) = some v ∧ (RType.plain .int).denote ρ v := by
+  obtain ⟨xs, hxs⟩ := Val.ty_eq_slice.1 (ha.sound hρ)
+  obtain ⟨n, hn⟩ := Val.ty_eq_int.1 (hi.sound hρ)
+  have hb := hpre ρ hρ
+  simp only [inBounds, Pred.denote, ITerm.denote, Atom.term_denote, Atom.lenTerm_denote, hxs,
+    hn, Val.toInt_int, Val.len_slice] at hb
+  have hb' : 0 ≤ n ∧ n.toNat < xs.length := ⟨hb.1, by omega⟩
+  rw [hxs, hn]
+  exact ⟨.int xs[n.toNat], by simp [Val.index, hb'], rfl, trivial⟩
+
 /-! ## Substitution, for calls -/
 
 theorem ITerm.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
@@ -168,6 +198,8 @@ theorem ITerm.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
   | .mulc _ a => by
     simp only [ITerm.subst, ITerm.denote]
     rw [ITerm.denote_subst σ ρ v a]
+  | .len x => Atom.lenTerm_denote ρ v (σ x)
+  | .lenvv => rfl
 
 theorem Pred.denote_subst (σ : Var → Atom) (ρ : Env) (v : Val) :
     ∀ (p : Pred), (p.subst σ).denote ρ v ↔ p.denote (fun y => (σ y).eval ρ) v
@@ -341,6 +373,8 @@ theorem soundness {Δ : Sigs} {φ : FEnv} (hφ : FSat φ Δ) {Γ : Ctx} {e : Exp
     obtain ⟨v, he, hT⟩ := ih hρ
     exact ⟨v, by simp [Expr.eval, he, hT], hT⟩
   | call hs hnd hargs => exact fun hρ => call_sound hφ hs hnd hargs hρ
+  | len ha => exact fun hρ => len_sound ha hρ
+  | index ha hi hpre => exact fun hρ => index_sound ha hi hpre hρ
 
 /-- **The functions of a well-typed program meet their signatures.** -/
 theorem progEnv_sat : ∀ {P : Program}, ProgOK P → FSat (progEnv P) (progSigs P)

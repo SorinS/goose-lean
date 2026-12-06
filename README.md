@@ -25,29 +25,35 @@ also use `Classical.choice`, through `omega` and `simp`.
 
 | File | Contents |
 |---|---|
-| `Goose/Core/Syntax.lean` | base types, values, the refinement logic, refinement types, expressions, function definitions, programs, contexts |
+| `Goose/Core/Syntax.lean` | base types (with slices), values, the refinement logic (with the measure `len`), refinement types, expressions, function definitions, programs, contexts |
 | `Goose/Core/Semantics.lean` | the denotation of predicates into Lean `Prop`s and their decidability, the checked big-step evaluator, function environments |
 | `Goose/Core/Typing.lean` | atoms, semantic validity and subtyping, the typing judgement `HasType`, well-typed programs `ProgOK` |
 | `Goose/Core/Soundness.lean` | frame, substitution and call lemmas, then type soundness |
 | `Goose/Core/Erasure.lean` | the erased language, `erase`, and the erasure theorems |
-| `Goose/Examples.lean` | the tutorial's page-7 VCs, `guard`, and functions, all checked |
+| `Goose/Examples.lean` | the tutorial's page-7 VCs, then the same program over a real slice; `guard`; functions; all checked |
 
 ### λG
 
 - **Base types:** `int`, which is the mathematical integers (the spec's §8,
-  option (a)), and `bool`.
+  option (a)), `bool`, and `[]int`, slices of integers (`BaseTy.slice`). A
+  slice value is its list of elements (`Val.slice : List Int → Val`).
 - **Refinement types:** `{ν : B | p}`, the structure `RType`. The value
   variable `ν` has its own constructors (`ITerm.vv`, `Pred.bvv`), so a type
   binds nothing and needs no substitution.
-- **Predicates:** linear integer arithmetic and booleans. `ITerm` has
-  constants, variables, `ν`, `+`, `-` and multiplication by a constant.
+- **Predicates:** linear integer arithmetic and booleans, with `len` as an
+  uninterpreted measure on slices (QF-UFLIA, as in the tutorial). `ITerm`
+  has constants, variables, `ν`, `+`, `-`, multiplication by a constant,
+  `len x` for a slice variable `x`, and `len ν`.
   `Pred` has `true`, `false`, boolean variables, `=`, `<`, `≤`, `∧`, `∨` and
   `¬`, with derived `↔`, `≥` and `>`. `Pred.denote ρ v p` is a Lean `Prop`,
   and `Pred.decDenote` decides it.
 - **Expressions:** these are in A-normal form, as in λ_RF. An atom is a
   variable or a literal. The forms are `atom`, `binop` (`+ - * /`, `= < ≤`),
-  `let`, `if`, `guard c else e; rest`, the ascription `e : T`, and `call` of
-  a top-level function.
+  `let`, `if`, `guard c else e; rest`, the ascription `e : T`, `call` of
+  a top-level function, and the slice operations `len a` and `a[i]`.
+  Slices are read-only and enter a program only through variables and
+  parameters: there are no slice literals, and nothing builds or updates a
+  slice.
 - **Functions:** first-order and non-recursive. A program is a list of
   definitions, newest first. Each function has a refined signature
   `fn f(x₁: T₁, …, xₙ: Tₙ) -> T`, in which `Tᵢ` and `T` may mention the
@@ -56,21 +62,28 @@ also use `Classical.choice`, through `omega` and `simp`.
   `Ctx.holds ρ Γ` (written `ρ ⊨ Γ`) says that every entry is true in `ρ`.
 - **Semantics:** a total big-step evaluator, `Expr.eval φ ρ e : Option Val`,
   where `none` means the evaluation went wrong. That covers a primitive
-  applied to the wrong kind of value, division by zero, an unknown function,
-  a wrong arity, and a failed annotation check. It is the *checked*
-  semantics: an ascription and each function's parameter and result
-  refinements are tested at run time. `UExpr.eval`, on erased terms, tests
-  nothing.
+  applied to the wrong kind of value, division by zero, an index out of
+  bounds (`i < 0` or `len a ≤ i`), an unknown function, a wrong arity, and a
+  failed annotation check. It is the *checked* semantics: an ascription and
+  each function's parameter and result refinements are tested at run time.
+  `UExpr.eval`, on erased terms, tests no annotation. Like division by
+  zero, an out-of-bounds index is a trap in both languages (`Val.index` is
+  shared), not an annotation, so erasure keeps it.
 
 ### Typing (`HasType Δ Γ e T`, read Δ; Γ ⊢ e : T)
 
 The rules are declarative, with subsumption, as in λ_RF. `Δ` holds the
 function signatures.
 
-- Atoms are *selfified*: `x : {ν:int | ν = x}`, or `{ν:bool | ν ↔ x}`.
+- Atoms are *selfified*: `x : {ν:int | ν = x}`, or `{ν:bool | ν ↔ x}`. The
+  logic has no equality on slices, so a slice is selfified through its
+  measure: `x : {ν:[]int | len ν = len x}`.
 - Primitives give exact refinements, such as `x + y : {ν | ν = x + y}`
   and `x < y : {ν:bool | ν ↔ x < y}`. Division carries the obligation
   `Γ ⊨ b ≠ 0`.
+- `len a : {ν:int | ν = len a}`. Indexing carries the obligation
+  `Γ ⊨ 0 ≤ i ∧ i < len a` (`inBounds a i`), and `a[i]` has type `int`: the
+  logic says nothing about a slice's elements.
 - `let x = e₁; e₂`: `x` is fresh for `Γ` and does not occur in `e₁`'s
   type or in the result type.
 - `if c` types its branches under the path conditions `c` and `¬c`.
@@ -85,7 +98,8 @@ function signatures.
   closed form.
 - A call `f(a⃗)` checks each argument against its parameter type with the
   parameters replaced by the arguments (`Tᵢ[x⃗ := a⃗]`). Its type is
-  `T[x⃗ := a⃗]`.
+  `T[x⃗ := a⃗]`. A measure is substituted with its argument: `len x` becomes
+  `len a` when `a` is a variable.
 
 ### Design choices
 
@@ -111,6 +125,16 @@ function signatures.
   starting environment does. So the caller's view of a signature and the
   callee's coincide by definition (`substOf_eval`), and signatures need no
   well-scopedness side condition.
+- **`len` is uninterpreted in the logic, interpreted in the semantics.**
+  The logic has `len` only as a function symbol on slice variables and
+  `ν`. Its denotation is the slice's length, and `len` of anything that is
+  not a slice is `0`. Since validity is semantic, a VC may use what the
+  denotation makes true of every slice, notably `0 ≤ len a`. An SMT-based
+  checker that keeps `len` uninterpreted would need that as an axiom of the
+  measure (phase 2, item 6). To `omega`, `len a` is an opaque integer.
+- **Slices are `[]int` only, and read-only.** That is enough for indexing as
+  a refinement. Slices of other element types, slice construction and
+  update wait for later items (update is item 5's references).
 - **The logic is unsorted.** A boolean read as an integer is `0`, and an
   integer read as a boolean is `false`. Soundness does not depend on this,
   because every judgement is semantic. Rejecting ill-sorted predicates, and
@@ -125,7 +149,8 @@ The core theorems:
 - `soundness` (`Soundness.lean`): if `Δ; Γ ⊢ e : T`, the function
   environment meets `Δ`, and `ρ ⊨ Γ`, then `e` evaluates to some `v` with
   `v ∈ ⟦T⟧ρ`. So `v` has `T`'s base type and satisfies its refinement, and
-  no primitive goes wrong, no division by zero occurs, and no check fails.
+  no primitive goes wrong, no division by zero occurs, no index is out of
+  bounds, and no check fails.
 - `progEnv_sat`: the functions of a well-typed program (`ProgOK`) meet
   their signatures (`FSat`).
 - `program_soundness`: the two together.
@@ -142,15 +167,30 @@ The core theorems:
 The worked examples (`Examples.lean`):
 
 - `vcWeak_invalid` and `vcStrong_valid`: the tutorial's page-7 VCs as plain
-  propositions. With `0 ≤ len` the VC is refuted by `len = 0`, `i = -1`.
-  With `0 < len`, `omega` proves it. Slices are phase 2, so `len` is an
-  integer variable.
+  propositions, over an uninterpreted sort of arrays and an uninterpreted
+  `length`, as the tutorial states them. With `0 ≤ length x` the VC is
+  refuted by `length x = 0`, `i = -1`. With `0 < length x`, `omega` proves
+  it.
 - `lastIdx_vc_weak_invalid` and `lastIdx_vc_strong_valid`: the same VCs as
-  the subtyping judgement generates them, for
-  `let n = len; let i = n - 1; (i : {ν | 0 ≤ ν ∧ ν < len})`.
-- `lastIdx_typed`: with `len : {ν | 0 < ν}`, the program type-checks.
-- `lastIdx_rejected`: with `len : {ν | 0 ≤ ν}`, no derivation exists. The
-  proof applies `soundness` at `len = 0`.
+  the indexing rule generates them, for the λG program
+  `let n = len a; let i = n - 1; a[i]` over a slice `a`.
+- `lastIdx_typed`: with `a : {ν:[]int | 0 < len ν}`, the program
+  type-checks: `a[i]` is in bounds.
+- `lastIdx_rejected`: with `a : {ν:[]int | 0 ≤ len ν}`, no derivation
+  exists. The proof applies `soundness` at the empty slice, where the
+  checked evaluator goes wrong at `a[-1]`.
+- `lastOr_typed`: with `a : []int` unrefined, `guard 0 < len a else { 0 }`
+  before the index is enough. Two `example`s run it by `decide` on `[1, 2, 3]`
+  and on `[]`.
+- `lastIndexDef_typed`, `lastDef_typed` and `sliceProg_ok`:
+  `lastIndex(a: {ν:[]int | 0 < len ν}) -> {ν:int | 0 ≤ ν ∧ ν < len a}`
+  returns an index into its argument, and `last(b)` indexes `b` with
+  `lastIndex(b)`. The call instantiates `len a` to `len b`.
+- `last_erased`: the erased `last(s)`, for a non-empty `s`, returns an
+  `int`. Three `example`s: `last([1, 2, 3]) = 3`; on `[]` the checked
+  semantics refuses the call, and the erased program goes wrong at
+  `b[-1]`, so the bounds trap is real and only the refinement rules it
+  out.
 - `guard_decr`: after `let c = 0 < n; guard c else { … }`, `n - 1` has type
   `{ν:int | ν ≥ 0}`.
 - `decr_typed`: the whole block, else branch included, has that type.
@@ -168,9 +208,10 @@ The worked examples (`Examples.lean`):
 
 In the suggested order:
 
-1. **Slices with `len`, and in-bounds indexing as a refinement.** `len`
-   becomes an uninterpreted measure in the logic, and indexing carries
-   `0 ≤ i ∧ i < len a`, which turns the page-7 example into a real one.
+1. **Slices with `len`, and in-bounds indexing as a refinement.** Done.
+   `len` is an uninterpreted measure in the logic, indexing carries
+   `0 ≤ i ∧ i < len a`, and the page-7 example is a real one. Slices are
+   `[]int` and read-only for now.
 2. **Goose index types `u32 in a`**, as the refinement
    `{x | 0 ≤ x ∧ x < a.len}` with the implicit conversion to the base
    type. Also the checked cast `x as T`, whose run-time check stays after
@@ -193,6 +234,3 @@ In the suggested order:
    decided on finite graphs with `decide` and `omega`, which is level 3 for
    the part of Goose-Spring where it pays off; it may live in goose-spring
    and build on this repository.
-
-Item 1 also removes phase 1's one simplification of the tutorial's example,
-modelling `len` as a plain integer.
