@@ -224,7 +224,12 @@ trusted. Specific to goosew:
 - **Kills** are goosew's: a fact is taken to be about the current value
   because goosew has not forgotten it (its aliasing and call effects). The
   two writer rules check two kinds of kill independently (growth, and a
-  receiver re-pointed by its arguments); the rest is trusted.
+  receiver re-pointed by its arguments); the rest is trusted. Both rules
+  are rules of λG with a store (item 7, docs/references.md section 4): a
+  push-versioned length is the push rule's ghost with its bridge
+  (`push_bridge`, `push_upper`), a `#pre` receiver is a reference bound
+  before the arguments; the two unsound programs go wrong and have no
+  typing (`aliasPush_untypable`, `receiver_untypable`).
 - The rules ride on goosew's walk: its loop pre-scan ages the lengths a
   loop body pushes to (past the scan's budget goosew forgets every fact on a
   mutable array, `opt_kill_mutable_all`, so nothing stale survives unaged).

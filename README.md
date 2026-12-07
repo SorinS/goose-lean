@@ -23,8 +23,15 @@ metatheorems (`soundness`, `progEnv_sat`, `program_soundness`,
 certificate checker's (`chain_sound`, `Check.sound`, `index_typed_of_cert`,
 `cast_sub_of_cert`, `cast_as_ann_of_cert`) and the `noalias` theorems
 (`disjoint_of_reach`, `call_inv`, `exclusive`, `restrict_contract`,
-`restrict_contract_reach`) reports only `propext` and `Quot.sound`. The examples also use `Classical.choice`, through `omega` and
-`simp`.
+`restrict_contract_reach`) and of λG with a store (`step_ok`, `run_ok`,
+`soundness_ref`, `soundness_ref_prog`, `step_erase`, `erasure_ref`,
+`release_eq_debug_ref`, `erased_soundness_ref`, `erased_soundness_ref_prog`,
+`call_faithful`, `reach_of_run`, `noalias_of_run`, `restrict_of_run`,
+`valid_rename`, `assign_shift`, `assign_step`, `push_bridge`, `push_upper`,
+`pop_upper`, `call_bridge`) reports only `propext` and `Quot.sound`. The
+examples also use `Classical.choice`, through `omega` and `simp`. (The
+library's `Decidable` instance for membership in a list of strings goes
+through `Classical.choice`; the store layer decides it with `memDec`.)
 
 `bv_decide` is used in examples only: one declaration invokes it,
 `bvOddMul` in `Goose/FixedWidth.lean`, and two more depend on it,
@@ -92,6 +99,14 @@ which commit it is, what was copied and our one addition;
 | `Goose/Noalias/Examples.lean` | the rule on real call sites, and the overlapping call a vectorizer would get wrong |
 | `docs/bce-certificates.md` | the certificate format, what is checked, what is trusted, results |
 | `docs/noalias.md` | which slice parameters may be `restrict`, the theorems, what is trusted, the compiler patch |
+| `Goose/Ref/Syntax.lean`, `Semantics.lean` | λG with a store: locations, cells and grow-only arrays, references, statements, calls; the small-step semantics, checked and erased |
+| `Goose/Ref/Typing.lean` | the flow-sensitive typing: kinds and roots, mutation as renaming to ghosts, bridges, modes, calls, loops |
+| `Goose/Ref/Rename.lean`, `State.lean` | congruence, the renaming lemma; the state typing (`EnvOK`, `ConfOK`), permissions |
+| `Goose/Ref/Preserve.lean`, `Write.lean`, `Call.lean` | one step of each statement: the writes, and calls with the frame argument |
+| `Goose/Ref/Soundness.lean`, `Erasure.lean` | progress and preservation, soundness for runs; erasure |
+| `Goose/Ref/Noalias.lean`, `Cert.lean` | `Faithful` as a theorem, noalias for real runs; the certificates' `shift`, `bridge`, `step` premises |
+| `Goose/Ref/Examples.lean` | a bound across a push; goosew's unsound removal and re-pointed receiver, untypable |
+| `docs/references.md` | Goose's rules on references and mutation, with evidence; the calculus; what is proved and what is not |
 
 ### λG
 
@@ -244,7 +259,10 @@ function signatures.
   program terminates. "Evaluates to `.val v` with `v ∈ ⟦T⟧`, or aborts"
   (`Res.inTy`) then already rules out stuck states and failed checks. Over a small-step semantics,
   progress and preservation would say the same thing in more pieces. They
-  become worth having once loops or recursion arrive.
+  become worth having once loops or recursion arrive, and they did: λG
+  with a store (item 7) has both, and its soundness is progress and
+  preservation over a small-step semantics, with λG's evaluator for the
+  pure expressions inside it.
 - **A semantic function environment.** `progEnv` builds, function by
   function, what each function computes (`List Val → Res`). That
   makes evaluation total without fuel, and it means `FSat` can state
@@ -261,8 +279,10 @@ function signatures.
   checker that keeps `len` uninterpreted would need that as an axiom of the
   measure (phase 2, item 8). To `omega`, `len a` is an opaque integer.
 - **Slices are `[]int` only, and read-only.** That is enough for indexing as
-  a refinement. Slices of other element types, slice construction and
-  update wait for later items (update is item 7's references).
+  a refinement. Slices of other element types and slice construction wait
+  for later items. Update came with item 7: in λG with a store, a
+  grow-only array is a store object, written in place, and λG's slices are
+  the views of whole arrays.
 - **The logic is unsorted.** A boolean read as an integer is `0`, and an
   integer read as a boolean is `false`. Soundness does not depend on this,
   because every judgement is semantic. Rejecting ill-sorted predicates, and
@@ -404,6 +424,25 @@ docs/bce-certificates.md):
   256-element array) has no premise left given `c : u8`
   (`huffmanCert_premises`).
 
+λG with a store (`Goose/Ref/`, docs/references.md):
+
+- `step_ok`: **progress and preservation** for the small-step semantics
+  with a store, loops and recursive calls: a well-typed configuration does
+  not go wrong in one checked step and steps to a well-typed one.
+  `run_ok`, `soundness_ref`: no run of a well-typed program goes wrong.
+- `step_erase`, `erasure_ref`: erasure, one step at a time and for runs;
+  `erased_soundness_ref`: the erased program never goes wrong.
+- `call_faithful`, `reach_of_run`, `noalias_of_run`, `restrict_of_run`:
+  noalias's `Faithful` premise holds at every call the rule types, so the
+  disjointness and `restrict` theorems hold of real runs.
+- `valid_rename`, `assign_shift`, `assign_step`, `push_bridge`,
+  `push_upper`, `pop_upper`, `call_bridge`: the certificates' `shift`,
+  `bridge` and `step` premises are valid in the contexts the write rules
+  give.
+- `pushIndex_typed`, `aliasPush_untypable`, `receiver_untypable`: a length
+  bound across a push; goosew's unsound removal and re-pointed receiver
+  have no typing.
+
 `noalias` for slices (`Goose/Noalias/`, docs/noalias.md):
 
 - `disjoint_of_root_ne`: views of distinct allocations never overlap.
@@ -467,6 +506,11 @@ In the suggested order:
    goosew (a length alias kept across a push), and, with goosew's latest
    soundness fix undone, they reject exactly the two removals that fix was
    for. docs/goosew-certificates.md has the details.
+   Since item 7, the `shift`, `bridge` and `step` premises are facts the
+   store layer's write rules state (`assign_shift`, `push_bridge`, …), valid
+   in the context after the write whenever what they carry was valid
+   before; what stays trusted of them is that the compiler's generations
+   are the rules' ghosts (docs/references.md, section 4).
 4. **Proved optimization hints for the C compiler, starting with `noalias`
    for slices.** Goose's rules on references, slices and resizes imply
    facts C compilers cannot infer (no aliasing; ranges and alignment from
@@ -487,8 +531,11 @@ In the suggested order:
    `restrict_contract` that a body reaching memory only through its
    parameters, its own variables and globals meets C11's contract for
    `restrict` (6.7.3.1) on it; by 6.7.3 ¶8, `restrict` then does not change
-   the program's meaning. The compiler's root tracking (`Faithful`) is
-   trusted, as item 3's premises are. A draft compiler patch
+   the program's meaning. The compiler's root tracking (`Faithful`) was
+   trusted; since item 7 it is a theorem of the store semantics for
+   well-typed programs (`call_faithful`, `reach_of_run`), and what stays
+   trusted is that the compiler's placement is the one the model's roots
+   give (docs/references.md, section 5). A draft compiler patch
    (`goose-noalias.git`, branch `noalias`) emits `restrict` on exactly those
    slice parameters; it passes goose's test suite. On arm64 it pays where
    an output slice holds a value the loop keeps updating (a matrix-vector
@@ -513,7 +560,24 @@ In the suggested order:
    `match` narrowing.
 7. **References,** with strong updates or a read-only discipline, the
    largest semantic change. This is where progress and preservation over a
-   small-step semantics, with a store, pay off.
+   small-step semantics, with a store, pay off. **Done, for cells and
+   grow-only arrays.** Goose updates storage in place and has no aliasing
+   rules (spec §9.1), so the model has strong updates of locations; what
+   lets refinements survive writes is what Goose's types guarantee:
+   static roots, types, and the monotonicity of grow-only arrays. λG is
+   unchanged and is the pure sublanguage, evaluated against the view of a
+   state (references are transparent, §3.8). A write renames what it may
+   change to ghosts (the bounds-check analysis's generations, as a typing
+   rule) and states what it knows of the new values; which variables it
+   may change follows from roots and kinds. Calls pass references, with
+   declared modes; loops carry invariants; functions may recurse.
+   `step_ok` is progress and preservation, `soundness_ref` soundness for
+   runs, `erasure_ref` erasure. Items 3 and 4 gain: the certificates'
+   `shift`, `bridge` and `step` premises are rule facts, and noalias's
+   `Faithful` is a theorem. Not modelled: slices as views into store arrays
+   (offsets), references stored in memory, shrinks other than `pop`,
+   inferred effects, captures, threads. docs/references.md has Goose's rules
+   (with evidence), the calculus, the theorems and the limits.
 8. **The algorithmic checker.** Bidirectional typing that emits VCs as
    syntax, with well-formedness (sorted, well-scoped predicates), a proof
    that it is sound against `HasType`, and VCs discharged by `omega` or

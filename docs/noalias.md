@@ -242,11 +242,21 @@ item 3's certificates):
 
 - `Faithful`: that its root tracking places arguments correctly: an exact
   root's storage holds the view, a class stands for the caller's parameter,
-  a variable's `ownerspec` is the activation that owns it.
+  a variable's `ownerspec` is the activation that owns it. **Since item 7
+  this is a theorem of λG with a store** (`Goose/Ref/Noalias.lean`,
+  docs/references.md section 5): there the call rule requires a call's
+  placement to be the one its arguments' static roots give, the state
+  typing keeps every reference at one of its roots, and so the placement is
+  faithful (`call_faithful`), every activation of a run is `Reach`
+  (`reach_of_run`), and the theorems here hold of real runs
+  (`noalias_of_run`, `restrict_of_run`). What stays trusted is that the
+  compiler's placement (`NoteNoaliasArgs`, `classify`) is the one the
+  model's roots give for the program's translation into the calculus.
 - That the body condition (`NoaliasBodyOk`) means what the model's `Base`
   assumes: the body reaches memory only through its parameters, its own
   variables and globals.
-- The store rule: no global holds a reference to a local.
+- The store rule: no global holds a reference to a local. (In the store
+  layer it holds trivially: the store holds no references.)
 - That every call reaching a specialization goes through `GetOrCreateSpec`,
   which ANDs `noalias` over call sites, and that a back edge whose classes
   differ from the key (`rootsok` false) clears it.
@@ -256,7 +266,12 @@ item 3's certificates):
 Left for item 7 (references): relating `Faithful` to λG's typing; strong
 updates; resizes during a call (the patch excludes resizable pointees
 instead); `restrict` on `T&` parameters; threads (worker entries are
-excluded, and the model has one thread).
+excluded, and the model has one thread). Item 7 did the first two, and the
+third in the model: its calls pass references to cells and grow-only
+arrays (`T&` parameters), a callee may `push` and `pop` through them, and
+`Faithful` and the frame invariant hold throughout (`reach_of_run`).
+`restrict` on `T&` parameters needs the compiler patch to emit it and the
+body model (`Restrict.lean`) to allow resizes; threads stay out.
 
 ## The compiler patch (draft)
 
@@ -312,5 +327,7 @@ their caller, where no parameter is left to qualify and clang ignores
   prove.
 - Alignment: `__builtin_assume_aligned` where Goose's layout guarantees it
   (data-stack allocations, element sizes).
-- Relating the model to λG once item 7 gives λG a store, so that
-  `Faithful` becomes a theorem about the typing rather than a premise.
+- Done in item 7: `Faithful` is a theorem about the store layer's typing
+  (`call_faithful`, `reach_of_run`). Left: slices as views with offsets in
+  the store layer, so the views the noalias model takes are the ones the
+  semantics passes, not only their roots.

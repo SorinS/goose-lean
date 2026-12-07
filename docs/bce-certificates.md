@@ -191,7 +191,7 @@ where the check is. This is premise extraction, and it is the compiler's:
 | `for` | a `for` header: `lo ≤ i ≤ hi − 1` | λG has no loops yet; in a model with them, the loop variable's type |
 | `check` | a completed check | sound because the program stops otherwise; a λG rule would add `inBounds` to Γ after `a[i]` |
 | `assign` | `let x = e`, `x = e` | λG's exact result types: `ν = x + y` on a signed type, with the obligation that it is in range, and `ν = (x + y) mod 2^n` on an unsigned one (item 5) |
-| `shift`, `bridge`, `step` | `x += c` moving facts, monotone variables across generations | mutation: λG has none yet (item 7) |
+| `shift`, `bridge`, `step` | `x += c` moving facts, monotone variables across generations | since item 7, facts the store layer's write rules state, valid after the write whenever what they carry was valid before (`assign_shift`, `assign_step`, `push_bridge`, `push_upper`, `pop_upper`, `call_bridge`; docs/references.md section 4) |
 | `len` | exact lengths: literal, `resize`, `push`, a slice's bounds | slices are read-only in λG |
 | `join` | both branches of a join imply it | a flow-sensitive model |
 | `entry` | what every call site proves about the parameters | the analogue of a parameter refinement, inferred rather than declared |
@@ -211,7 +211,14 @@ Two more things are trusted with the premises:
   distinct λG variable, so a fact about `len(a)#0` is only as good as the
   analysis's kills: every write or resize that may reach `a`'s storage must
   have opened a new generation. That is the aliasing analysis (reference
-  provenance, effect summaries of calls), the largest trusted part.
+  provenance, effect summaries of calls), the largest trusted part. Item 7
+  models it: in λG with a store a generation is a ghost the write rules
+  introduce, a write renames exactly what its roots and kinds say it may
+  reach, and the facts carried across (`shift`, `bridge`, `step`) are
+  theorems (`valid_rename` and the rest). What stays trusted is that the
+  compiler's generations are those ghosts: that its kill set covers what
+  the rule renames, and that the write between two generations is the one
+  the premise's kind says.
 
 Closing the gap means relating each premise to λG's typing of the
 function. Two routes: translate each function into λG (loops and mutation
@@ -219,7 +226,9 @@ first, item 7; fixed-width integers are item 5, done) and show each premise is a
 consequence of the typing context at the check; or a premise checker that
 re-derives the easy classes (`cond`, `for`, `check`, `assign`) from the
 source at the line the certificate names, leaving the analysis-specific
-ones (`join`, `bridge`, invariants, aliasing) trusted. Neither is done.
+ones (`join`, `bridge`, invariants, aliasing) trusted. Neither is done for
+whole functions; item 7 gives the first route its mutation rules, and
+proves the mutation classes sound against them.
 
 Not covered by certificates: codegen omits the check of a constant index
 into a fixed-size array (`IndexLoc`) without the pass, which is a type-level
