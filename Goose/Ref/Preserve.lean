@@ -112,6 +112,7 @@ inductive StepRes (Δ₀ : Sigs) (P : Prog) (σ : Store) (next : Nat) (T : Frame
       C.dest ∉ T.fn.pnames →
       (∀ σ', Allowed C σ' → CellsOK σ' → ∀ v, C.fn.ret.denote (paramEnv σ' C.fn C.pvals) v →
         EnvOK Ψ' Γ' σ' { T with ρ := T.ρ.set C.dest (.val v), code := k }) →
+      (Goose.Noalias.Reach T.nf → Goose.Noalias.Reach C.nf) →
       StepRes Δ₀ P σ next T k rest Ψ' Γ' (.next ⟨σ, next + 1, C :: { T with code := k } :: rest⟩)
 
 theorem StepRes.weaken {Δ₀ : Sigs} {P : Prog} {σ : Store} {next : Nat} {T : Frame} {k : List Stmt}
@@ -119,7 +120,8 @@ theorem StepRes.weaken {Δ₀ : Sigs} {P : Prog} {σ : Store} {next : Nat} {T : 
     StepRes Δ₀ P σ next T k rest Ψ' Γ' o → StepRes Δ₀ P σ next T k rest Ψ'' Γ'' o
   | .abort => .abort
   | .plain h1 h2 h3 h4 h5 => .plain h1 h2 h3 h4 (h5.weaken hle)
-  | .call h1 h2 h3 h4 h5 h6 => .call h1 h2 h3 h4 h5 (fun σ' ha hc v hv => (h6 σ' ha hc v hv).of_le hle)
+  | .call h1 h2 h3 h4 h5 h6 h7 =>
+    .call h1 h2 h3 h4 h5 (fun σ' ha hc v hv => (h6 σ' ha hc v hv).of_le hle) h7
 
 /-- What every case may assume of the state. -/
 structure Pre (σ : Store) (next : Nat) (T : Frame) : Prop where

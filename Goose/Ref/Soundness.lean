@@ -50,8 +50,8 @@ theorem stmt_step (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {T : Frame} {�
   | ite hc hin h1 h2 _ _ => exact fun hpre henv => step_ite hpre henv hc hin h1 h2
   | loop ht he hT htT hfv hIfv hbody _ =>
     exact fun hpre henv => step_loop hφ hpre henv ht he hT htT hfv hIfv hbody
-  | call hd hargs hgm hx hxA hcov hg _ =>
-    exact fun hpre henv => step_call hP hpre henv hd hargs hgm hx hxA hcov hg
+  | call hd hargs hgm hx hxA hcov hg hsite =>
+    exact fun hpre henv => step_call hP hpre henv hd hargs hgm hx hxA hcov hg hsite
 
 /-! ## The stack -/
 
@@ -139,7 +139,7 @@ theorem step_ok (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {c : Config} (hc
   cases stack with
   | nil => exact hstack.elim
   | cons T rest =>
-    obtain ⟨⟨hfn, hwf, Ψ, Γ, henv, hcode⟩, hact, hdom, hch⟩ := hstack
+    obtain ⟨⟨hfn, hwf, Ψ, Γ, henv, hcode⟩, hact, hdom, hch, hreach⟩ := hstack
     simp only [step, stepTop]
     cases hcd : T.code with
     | nil =>
@@ -153,12 +153,16 @@ theorem step_ok (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {c : Config} (hc
         | nil => trivial
         | cons F rest' =>
           obtain ⟨hA, hpost, _, hlt, hdom', hwfF, hch'⟩ := hch
-          refine ⟨hst, hpost σ hA hst.cells _ hr, Nat.lt_trans hlt hact, ?_, ?_⟩
+          refine ⟨hst, hpost σ hA hst.cells _ hr, Nat.lt_trans hlt hact, ?_, ?_, ?_⟩
           · intro G hG ℓ hℓ
             rcases List.mem_cons.mp hG with hG | hG
             · subst hG; exact hdom F (by simp) ℓ hℓ
             · exact hdom G (by simp [hG]) ℓ hℓ
           · exact chainOK_frame (C := F) (C' := { F with ρ := F.ρ.set T.dest _ }) rfl rfl rfl rfl rfl hch'
+          · intro G hG
+            rcases List.mem_cons.mp hG with hG | hG
+            · subst hG; exact hreach F (by simp)
+            · exact hreach G (by simp [hG])
     | cons s kc =>
       dsimp only
       rw [hcd] at hcode
@@ -174,7 +178,7 @@ theorem step_ok (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {c : Config} (hc
         | plain hst' hch' hpn henv' hseq =>
           rename_i σ' ρ' pre Ψ₁ Γ₁
           refine ⟨hst', ⟨hfn, ⟨fun k p r hp hr => ?_, hwf.plen, hwf.older, hwf.entry⟩, Ψ₁, Γ₁, henv',
-            CodeOK.append hseq hk⟩, hact, ?_, ?_⟩
+            CodeOK.append hseq hk⟩, hact, ?_, ?_, ?_⟩
           · show ρ' p = r
             rw [hpn p (List.mem_of_getElem? hp)]
             exact hwf.params k p r hp hr
@@ -188,10 +192,14 @@ theorem step_ok (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {c : Config} (hc
             simp [h1]
           · exact chainOK_frame (C := T) (C' := { T with ρ := ρ', code := pre ++ kc }) rfl rfl rfl
               rfl rfl (chain_upd hch (upd_of_changed hwf hch'))
-        | call htop hCact hCent hperm hdest hpost =>
+          · intro G hG
+            rcases List.mem_cons.mp hG with hG | hG
+            · subst hG; exact hreach T (by simp)
+            · exact hreach G (by simp [hG])
+        | call htop hCact hCent hperm hdest hpost hreachC =>
           rename_i C
           refine ⟨⟨hst.cells, fun m s' hm => hst.fresh m s' (by dsimp only at hm; omega), hst.globs⟩,
-            htop, by dsimp only; omega, ?_, ?_⟩
+            htop, by dsimp only; omega, ?_, ?_, ?_⟩
           · intro G hG ℓ hℓ
             rcases List.mem_cons.mp hG with hG | hG
             · subst hG; rw [hCent] at hℓ; exact hℓ
@@ -210,6 +218,12 @@ theorem step_ok (hP : ProgOK Δ₀ P) (hφ : FSat pe.φc Δ₀) {c : Config} (hc
               rw [REnv.set_other _ _ (fun he => hdest (by rw [← he]; exact List.mem_of_getElem? hp'))]
               exact hwf.params k p r hp hr
             · intro ℓ hℓ; rw [hCent] at hℓ; exact hperm ℓ hℓ
+          · intro G hG
+            rcases List.mem_cons.mp hG with hG | hG
+            · subst hG; exact hreachC (hreach T (by simp))
+            · rcases List.mem_cons.mp hG with hG | hG
+              · subst hG; exact hreach T (by simp)
+              · exact hreach G (by simp [hG])
 
 /-! ## Runs -/
 
@@ -244,12 +258,14 @@ theorem init_ok {main : FnDef} (hm : MainOK Δ₀ P main) (G : Nat → List Int)
     by simp [hm.noparams], fun k ℓ h => by simp at h, fun m s _ => rfl⟩,
     initK [] 0, [], ⟨fun z i h => by simp [initK] at h, fun z i ℓ h => by simp [initK] at h,
     viewEnv (initStore G) (fun _ => .val (.int 0)), fun _ _ => rfl, trivial⟩, ?_⟩, Nat.zero_lt_one,
-    fun F hF ℓ hℓ => ?_, trivial⟩
+    fun F hF ℓ hℓ => ?_, trivial, fun F hF => ?_⟩
   · cases ℓ <;> simp [Config.init, initStore] at h
   · simp [FnDef.pnames, hm.noparams] at hp
   · simpa [Config.init, FnDef.sigCtx, hm.noparams] using hcode
   · simp only [List.mem_singleton] at hF
     subst hF; exact hℓ
+  · simp only [List.mem_singleton] at hF
+    subst hF; exact Goose.Noalias.Reach.main 0
 
 /-- **Type soundness of λG with a store.** A well-typed program, started
 from its `main` with any global arrays, never goes wrong in the checked

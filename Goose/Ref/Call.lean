@@ -527,6 +527,98 @@ theorem call_post {Ψ : KCtx} {Γ : Ctx} {x : Var} {args : List Arg} {site : Lis
   rw [hσ]
   exact hv
 
+/-! ## The noalias placement is faithful -/
+
+theorem placeArg_ref_spec {Ψ : KCtx} {y : Var} {i : VInfo} (hy : Ψ y = some i)
+    {s : Goose.Noalias.SRoot} (hs : placeArg Ψ (.ref y) = s) (hne : s ≠ .other) :
+    ∃ r, i.roots = [r] ∧ r.sroot = s := by
+  simp only [placeArg, hy] at hs
+  split at hs
+  · rename_i r hr; exact ⟨r, hr, hs⟩
+  · exact absurd hs.symm hne
+
+/-- What one argument's placement says is true of the reference it passes. -/
+theorem arg_faithful {Ψ : KCtx} {Γ : Ctx} {fr : FnDef} {sb : Var → Atom} (hpre : Pre σ next T)
+    (henv : EnvOK Ψ Γ σ T) {a : Arg} (hap : ∃ p, ArgOK Ψ Γ fr sb a p) :
+    ((argVal σ T.ρ a).toView.root).live T.act ∧
+    (∀ v, placeArg Ψ a = .local v → (argVal σ T.ρ a).toView.root = .act T.act v) ∧
+    (∀ k, placeArg Ψ a = .param k →
+      k < T.pvals.length ∧ (argVal σ T.ρ a).toView.root = ((T.pvals.map RVal.toView).getD k ⟨.stat 0, 0, 0⟩).root) ∧
+    (∀ g, placeArg Ψ a = .glob g → (argVal σ T.ρ a).toView.root = .glob g) ∧
+    (placeArg Ψ a = .static → ∃ s, (argVal σ T.ρ a).toView.root = .stat s) := by
+  obtain ⟨p, hap⟩ := hap
+  cases a with
+  | val b =>
+    exact ⟨trivial, ⟨fun v h => by simp [placeArg] at h, ⟨fun k h => by simp [placeArg] at h,
+      ⟨fun g h => by simp [placeArg] at h, fun _ => ⟨0, rfl⟩⟩⟩⟩⟩
+  | ref y =>
+    obtain ⟨i, hy, hki, hkv, _, _⟩ := hap
+    obtain ⟨ℓ, _, hρy, _⟩ := kind_ref (hki ▸ hkv) (henv.kind y i hy)
+    have hroot : ∀ s, placeArg Ψ (.ref y) = s → s ≠ .other → ∃ r, r.sroot = s ∧ RootAt T ℓ r := by
+      intro s hs hne
+      obtain ⟨r, hr, hrs⟩ := placeArg_ref_spec hy hs hne
+      obtain ⟨r₀, hr₀, hat⟩ := henv.root y i ℓ hy hρy
+      rw [hr, List.mem_singleton] at hr₀
+      subst hr₀
+      exact ⟨r₀, hrs, hat⟩
+    obtain ⟨r₀, _, hat₀⟩ := henv.root y i ℓ hy hρy
+    have hview : (argVal σ T.ρ (.ref y)).toView.root = ℓ := by simp [argVal, hρy, RVal.toView]
+    rw [hview]
+    refine ⟨RootAt.live hpre.wf hat₀, ⟨fun v hv => ?_, ⟨fun k hk => ?_, ⟨fun g hg => ?_, fun hs => ?_⟩⟩⟩⟩
+    · obtain ⟨r, hrs, hat⟩ := hroot _ hv nofun
+      cases r <;> simp only [Root.sroot, Goose.Noalias.SRoot.local.injEq, reduceCtorEq] at hrs
+      subst hrs; exact hat
+    · obtain ⟨r, hrs, hat⟩ := hroot _ hk nofun
+      cases r <;> simp only [Root.sroot, Goose.Noalias.SRoot.param.injEq, reduceCtorEq] at hrs
+      subst hrs
+      refine ⟨(List.getElem?_eq_some_iff.mp hat).1, ?_⟩
+      rw [List.getD_eq_getElem?_getD, List.getElem?_map, hat]; rfl
+    · obtain ⟨r, hrs, hat⟩ := hroot _ hg nofun
+      cases r <;> simp only [Root.sroot, Goose.Noalias.SRoot.glob.injEq, reduceCtorEq] at hrs
+      subst hrs; exact hat
+    · obtain ⟨r, hrs, _⟩ := hroot _ hs nofun
+      cases r <;> simp only [Root.sroot, reduceCtorEq] at hrs
+
+/-- **Faithfulness.** At a call typed by the call rule, the compiler's
+placement of the arguments (`site`, which the rule checks is the one the
+roots give) is faithful to what the call passes: the premise
+`Goose.Noalias.Faithful` of the noalias theorems is a theorem of the store
+semantics. -/
+theorem call_faithful {Ψ : KCtx} {Γ : Ctx} {d : FnDef} {args : List Arg}
+    {site : List Goose.Noalias.SRoot} {sb : Var → Atom} (hpre : Pre σ next T) (henv : EnvOK Ψ Γ σ T)
+    (hargs : ArgsOK Ψ Γ T.fn sb args d.params) (hsite : site = args.map (placeArg Ψ)) :
+    Goose.Noalias.Faithful T.nf site ((args.map (argVal σ T.ρ)).map RVal.toView) := by
+  subst hsite
+  have hget : ∀ i (hi : i < args.length),
+      (((args.map (argVal σ T.ρ)).map RVal.toView).getD i ⟨.stat 0, 0, 0⟩ =
+        (argVal σ T.ρ (args[i]'hi)).toView) ∧
+      ((args.map (placeArg Ψ)).getD i .other = placeArg Ψ (args[i]'hi)) := by
+    intro i hi
+    simp [List.getD_eq_getElem?_getD, hi]
+  have hout : ∀ i, args.length ≤ i → (args.map (placeArg Ψ)).getD i .other = .other := by
+    intro i hi
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by simpa using hi)]
+  have hfa := fun i (h : i < args.length) =>
+    arg_faithful (fr := T.fn) (sb := sb) hpre henv (hargs.mem (args[i]'h) (List.getElem_mem h))
+  have hsplit : ∀ i, (args.map (placeArg Ψ)).getD i .other ≠ .other → i < args.length := by
+    intro i hne
+    rcases Nat.lt_or_ge i args.length with h | h
+    · exact h
+    · exact absurd (hout i h) hne
+  refine ⟨by simp, fun i hi => ?_, fun i v hv => ?_, fun i k hk => ?_, fun i g hg => ?_, fun i hs => ?_⟩
+  · have hi' : i < args.length := by simpa using hi
+    rw [(hget i hi').1]; exact (hfa i hi').1
+  · have hi := hsplit i (by rw [hv]; nofun)
+    rw [(hget i hi).1]; rw [(hget i hi).2] at hv; exact (hfa i hi).2.1 v hv
+  · have hi := hsplit i (by rw [hk]; nofun)
+    rw [(hget i hi).1]; rw [(hget i hi).2] at hk
+    obtain ⟨h1, h2⟩ := (hfa i hi).2.2.1 k hk
+    exact ⟨by simpa [Frame.nf] using h1, h2⟩
+  · have hi := hsplit i (by rw [hg]; nofun)
+    rw [(hget i hi).1]; rw [(hget i hi).2] at hg; exact (hfa i hi).2.2.2.1 g hg
+  · have hi := hsplit i (by rw [hs]; nofun)
+    rw [(hget i hi).1]; rw [(hget i hi).2] at hs; exact (hfa i hi).2.2.2.2 hs
+
 /-- **The call step.** -/
 theorem step_call {Ψ : KCtx} {Γ : Ctx} {x : Var} {f : FName} {args : List Arg}
     {site : List Goose.Noalias.SRoot} {d : FnDef} {A : List (Var × Var)} (hP : ProgOK Δ₀ P)
@@ -534,7 +626,7 @@ theorem step_call {Ψ : KCtx} {Γ : Ctx} {x : Var} {f : FName} {args : List Arg}
     (hargs : ArgsOK Ψ Γ T.fn (substOf d.pnames (args.map Arg.atom)) args d.params)
     (hgm : d.gmode.le T.fn.gmode = true) (hx : Fresh Ψ Γ T.fn x) (hxA : x ∉ A.map Prod.snd)
     (hcov : Covers Ψ A (fun i => i.kind ≠ .val ∧ mayWrite Ψ d args i))
-    (hg : GhostsOK Ψ Γ T.fn.pnames A) :
+    (hg : GhostsOK Ψ Γ T.fn.pnames A) (hsite : site = args.map (placeArg Ψ)) :
     StepRes Δ₀ P σ next T kc rest (Ψ.set x .plain)
       (.bind x (d.ret.subst (substOf d.pnames (args.map fun a => (a.rename A).atom))) ::
         callBridges d A ++ rebinds Ψ A ++ Ctx.rename A Γ)
@@ -566,5 +658,7 @@ theorem step_call {Ψ : KCtx} {Γ : Ctx} {x : Var} {f : FName} {args : List Arg}
     Bool.and_false, Bool.false_eq_true, ite_false]
   exact .call (call_top hP hpre henv hd hargs hentry) rfl rfl (call_perm hpre henv hargs hgm)
     hx.2.2 (call_post hpre henv hargs hx hxA hcov hg)
+    (fun hT => Goose.Noalias.Reach.call hT (call_faithful hpre henv hargs hsite) hpre.act
+      (fun _ h => h))
 
 end Goose.Ref

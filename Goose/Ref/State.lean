@@ -129,7 +129,23 @@ def ChainOK (Δ₀ : Sigs) (P : Prog) (σ : Store) : Frame → List Frame → Pr
       F.act < C.act ∧ (∀ ℓ, (F.entry ℓ).isSome = true → (C.entry ℓ).isSome = true) ∧ FrameWF F ∧
       ChainOK Δ₀ P σ F rest
 
-/-- **A well-typed configuration.** -/
+/-! ## Activations as the noalias model sees them -/
+
+/-- What a parameter points at, as a `noalias` view: its location (a value
+parameter holds no pointer, and is a placeholder in static data). Only the
+root matters to the noalias theorems: views of distinct allocations never
+overlap, whatever their offsets and lengths. -/
+def RVal.toView : RVal → Goose.Noalias.View
+  | .val _ => ⟨.stat 0, 0, 0⟩
+  | .ref ℓ => ⟨ℓ, 0, 0⟩
+
+/-- An activation as a frame of the noalias model: its number, its
+parameters' views, and the parameters the noalias rule accepted at its call
+site. -/
+def Frame.nf (F : Frame) : Goose.Noalias.Frame := ⟨F.act, F.pvals.map RVal.toView, F.ok⟩
+
+/-- **A well-typed configuration.** The last conjunct says every activation
+is one the noalias model reaches from `main` (`Goose.Noalias.Reach`). -/
 def ConfOK (Δ₀ : Sigs) (P : Prog) (c : Config) : Prop :=
   StoreOK c.σ c.next ∧
   match c.stack with
@@ -137,7 +153,7 @@ def ConfOK (Δ₀ : Sigs) (P : Prog) (c : Config) : Prop :=
   | T :: rest =>
     TopOK Δ₀ P c.σ T ∧ T.act < c.next ∧
       (∀ F ∈ T :: rest, ∀ ℓ, (F.entry ℓ).isSome = true → (c.σ ℓ).isSome = true) ∧
-      ChainOK Δ₀ P c.σ T rest
+      ChainOK Δ₀ P c.σ T rest ∧ ∀ F ∈ T :: rest, Goose.Noalias.Reach F.nf
 
 /-! ## Modes -/
 

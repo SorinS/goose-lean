@@ -21,6 +21,7 @@ import Goose.Ref.Write
 import Goose.Ref.Call
 import Goose.Ref.Soundness
 import Goose.Ref.Erasure
+import Goose.Ref.Noalias
 
 /-!
 # goose-lean
