@@ -20,6 +20,7 @@ import Goose.Ref.Preserve
 import Goose.Ref.Write
 import Goose.Ref.Call
 import Goose.Ref.Soundness
+import Goose.Ref.Erasure
 
 /-!
 # goose-lean
