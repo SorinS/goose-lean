@@ -11,6 +11,12 @@ import Goose.BCE.Examples
 import Goose.Noalias.Model
 import Goose.Noalias.Restrict
 import Goose.Noalias.Examples
+import Goose.Ref.Syntax
+import Goose.Ref.Semantics
+import Goose.Ref.Typing
+import Goose.Ref.Rename
+import Goose.Ref.State
+import Goose.Ref.Preserve
 
 /-!
 # goose-lean
