@@ -328,7 +328,9 @@ All in `Goose/Ref/`; `#print axioms` on each theorem below lists at most
 - `valid_rename`: every fact valid before a renaming write is valid after
   it about the ghosts.
 - `assign_shift`, `assign_step`, `push_bridge`, `push_upper`, `pop_upper`,
-  `call_bridge`.
+  `call_bridge`, about the contexts the rules give (`shift_rule_ctx`,
+  `push_rule_ctx`, `pop_rule_ctx` derive them). `Check.sound_after` is
+  `Check.sound` read for such a context.
 
 **noalias** (`Noalias.lean`, section 5).
 
@@ -341,8 +343,8 @@ All in `Goose/Ref/`; `#print axioms` on each theorem below lists at most
 
 **Examples** (`Examples.lean`): `pushIndex_typed` (`var a = []; a.push(5);
 let n = a.len; a[n - 1]` type-checks, and never goes wrong checked or
-erased); `aliasPush_untypable` (goosew's unsound removal: the run reads
-`a[-1]`, so no typing exists); `receiver_untypable` (goosew's re-pointed
+erased); `aliasPush_untypable` (goosew's unsound removal: the run goes
+wrong at the check goosew removed, in both semantics, so no typing exists); `receiver_untypable` (goosew's re-pointed
 receiver, likewise). The runs are evaluated by `decide`.
 
 ## 4. Bounds-check certificates: what is no longer trusted

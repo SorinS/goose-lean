@@ -247,13 +247,54 @@ theorem call_bridge {d : FnDef} (hd : d.growOnly = true) {Ψ : KCtx} {Γ : Ctx}
   simp only [Edge.pred_denote, Base.term, ITerm.denote]
   omega
 
+/-! ## The contexts are the rules' -/
+
+/-- The push rule gives `pushCtx`. -/
+theorem push_rule_ctx {Δ₀ : Sigs} {P : Prog} {fr : FnDef} {Ψ : KCtx} {Γ : Ctx} {x : Var} {a : Atom}
+    {R : List Root} {rb : Bool} {A : List (Var × Var)} (hx : Ψ x = some ⟨.arr, R, rb⟩)
+    (hperm : R.all (Root.permits fr.modes fr.gmode .grow) = true) (ha : AtomTy Γ a .int)
+    (hin : a.inDom Ψ) (hxA : x ∈ A.map Prod.fst)
+    (hcov : Covers Ψ A (fun i => i.kind = .arr ∧ rootsApart i.roots R = false))
+    (hg : GhostsOK Ψ Γ fr.pnames A) : STy Δ₀ P fr Ψ Γ (.push x a) Ψ (pushCtx Ψ Γ A x) :=
+  .push hx hperm ha hin hxA hcov hg
+
+/-- The pop rule gives `popCtx`. -/
+theorem pop_rule_ctx {Δ₀ : Sigs} {P : Prog} {fr : FnDef} {Ψ : KCtx} {Γ : Ctx} {y x : Var}
+    {R : List Root} {rb : Bool} {A : List (Var × Var)} (hx : Ψ x = some ⟨.arr, R, rb⟩)
+    (hperm : R.all (Root.permits fr.modes fr.gmode .any) = true)
+    (hne : Valid Γ (.lt (.const 0) (.len x))) (hy : Fresh Ψ Γ fr y) (hyA : y ∉ A.map Prod.snd)
+    (hxA : x ∈ A.map Prod.fst)
+    (hcov : Covers Ψ A (fun i => i.kind = .arr ∧ rootsApart i.roots R = false))
+    (hg : GhostsOK Ψ Γ fr.pnames A) : STy Δ₀ P fr Ψ Γ (.pop y x) (Ψ.set y .plain) (popCtx Ψ Γ A y x) :=
+  .pop hx hperm hne hy hyA hxA hcov hg
+
+/-- `let t = x + c; x = t` gives `shiftCtx`: the `let` rule, then the
+assignment rule with `x`'s cell renamed by `A`. -/
+theorem shift_rule_ctx {Δ₀ : Sigs} {P : Prog} {fr : FnDef} {Ψ : KCtx} {Γ : Ctx} {x t : Var} {c : Int}
+    {R : List Root} {rb : Bool} {A : List (Var × Var)} (hx : Ψ x = some ⟨.cell .int, R, rb⟩)
+    (hxΓ : Entry.bind x ⟨.int, Pred.tt⟩ ∈ Γ) (ht : Fresh Ψ Γ fr t) (htx : t ≠ x)
+    (hperm : R.all (Root.permits fr.modes fr.gmode .any) = true) (hxA : x ∈ A.map Prod.fst)
+    (hcov : Covers (Ψ.set t .plain) A (fun i => i.kind = .cell .int ∧ rootsApart i.roots R = false))
+    (hg : GhostsOK (Ψ.set t .plain) (.bind t (BinOp.resTy .add (.var x) (.int c)) :: Γ) fr.pnames A) :
+    STy Δ₀ P fr Ψ Γ (.seq (.let_ t (.binop .add (.var x) (.int c))) (.assign x (.var t)))
+      (Ψ.set t .plain) (shiftCtx Ψ Γ A x t c) := by
+  refine .seq (.let_ ht (.binop (.var hxΓ) .int (fun _ _ => trivial)) rfl ?_ ?_) ?_
+  · simp [BinOp.resTy, RType.fv, Pred.fv, ITerm.fv, Atom.term, htx]
+  · intro z hz
+    simp [Expr.fvs, Atom.fvs] at hz
+    subst hz; simp [hx]
+  · have hx' : (Ψ.set t .plain) x = some ⟨.cell .int, R, rb⟩ := by
+      rw [KCtx.set_other _ _ (Ne.symm htx)]; exact hx
+    exact .assign hx' hperm (.var (T := BinOp.resTy .add (.var x) (.int c)) List.mem_cons_self)
+      (by simp [Atom.inDom]) hxA hcov hg
+
 /-! ## Into the checker -/
 
-/-- **A certificate across a write.** If each premise of an accepted
-certificate is valid in the context a write's typing rule gives (a
-`shift`, `bridge` or `step` edge by the theorems above, any other premise
-directly), the removed check's obligation is valid there: `Check.sound`
-needs nothing more. -/
+/-- **A certificate across a write.** This is `Check.sound` itself, read for
+the context a write's typing rule gives: if each premise of an accepted
+certificate is valid there (a `shift`, `bridge` or `step` edge by the
+theorems above, any other premise directly), the removed check's
+obligation is valid there. The checker needs no new kind. -/
 theorem Check.sound_after {Γ' : Ctx} {c : Check} (hok : c.ok = true)
     (hprem : ∀ e ∈ c.premises Γ', Valid Γ' e.pred) : Valid Γ' (c.kind.obl c.terms) :=
   Check.sound hok hprem

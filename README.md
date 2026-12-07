@@ -28,7 +28,8 @@ certificate checker's (`chain_sound`, `Check.sound`, `index_typed_of_cert`,
 `release_eq_debug_ref`, `erased_soundness_ref`, `erased_soundness_ref_prog`,
 `call_faithful`, `reach_of_run`, `noalias_of_run`, `restrict_of_run`,
 `valid_rename`, `assign_shift`, `assign_step`, `push_bridge`, `push_upper`,
-`pop_upper`, `call_bridge`) reports only `propext` and `Quot.sound`. The
+`pop_upper`, `call_bridge`, `shift_rule_ctx`, `push_rule_ctx`, `pop_rule_ctx`)
+reports only `propext` and `Quot.sound`. The
 examples also use `Classical.choice`, through `omega` and `simp`. (The
 library's `Decidable` instance for membership in a list of strings goes
 through `Classical.choice`; the store layer decides it with `memDec`.)

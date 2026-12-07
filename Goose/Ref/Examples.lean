@@ -10,8 +10,8 @@ import Goose.Ref.Cert
 2. **goosew's unsound removal** (docs/goosew-certificates.md, "An unsound
    removal in goosew"): `var a = []; let n = a.len; a.push(5); a[n - 1]`.
    goosew kept the alias `n == a.len` across the push and removed the
-   check; the program reads `a[-1]`. Here the run goes wrong at that index,
-   checked and erased, so no typing derivation exists (`aliasPush_untypable`,
+   check; the program reads `a[-1]`. Here the run goes wrong at the check
+   goosew removed, in both semantics, so no typing derivation exists (`aliasPush_untypable`,
    by `soundness_ref`): after the push the context knows `n = len a0` and
    `len a = len a0 + 1`, the bridge `len a0 ≤ len a`, nothing that makes
    `n - 1` an index.
@@ -156,8 +156,9 @@ def aliasPushBody : Stmt :=
 
 def aliasPush : FnDef := ⟨[], .keep, .plain .int, aliasPushBody, .int 0⟩
 
-/-- The run reads `a[-1]`: it goes wrong, checked and erased (the erased
-program is what goosew compiled with the check removed). -/
+/-- The run reaches `a[-1]`: it goes wrong at the check goosew removed, in
+both semantics (the erased one keeps the bounds trap; in goosew's build,
+with the check gone, the read is out of bounds). -/
 theorem aliasPush_wrong :
     run P0 pe0 true 12 (Config.init aliasPush fun _ => []) = .wrong ∧
       run P0 pe0 false 12 (Config.init aliasPush fun _ => []) = .wrong :=
