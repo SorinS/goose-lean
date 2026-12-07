@@ -162,13 +162,18 @@ effect summaries (a fixpoint over the call graph) name (`:85-97`).
 
 Threads never share mutable memory (§11.2, `docs/goose_spec.md:4663`).
 
-**An open question for the compiler, not pursued here.** The bounds-check
-analysis treats references in distinct parameter root classes as distinct
-storage (`src/bce.h:78`, `:457`). docs/noalias.md case 3 shows two exact
-classes of one specialization that view one global (`viaglobal(g)` calling
-`addto(x[1..], g[..7])`); whether the analysis can keep a length fact
-across a push through one such class while reading the other is worth a
-test.
+**A question for the compiler, tested.** The bounds-check analysis treats
+references in distinct parameter root classes as distinct storage
+(`src/bce.h:78`, `:457`), and docs/noalias.md case 3 shows two exact classes
+of one specialization that view one global (`viaglobal(g)` calling
+`addto(x[1..], g[..7])`). [tests/bce-aliasing](../tests/bce-aliasing/README.md)
+builds that shape and its relatives (a global array or integer through two
+classes, a nested function's enclosing variable, recursion), each shrinking
+or writing through one reference and indexing through the other: goose
+v2026.5 and master keep every such check (or refuse the program, §7.8), and
+the controls show the pass keeps a length fact across element writes only,
+never across a possible shrink through another reference. No unsound
+removal.
 
 ### 1.7 What this decides for the model
 
