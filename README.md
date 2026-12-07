@@ -65,8 +65,16 @@ referee. Upstream goose builds it:
 scripts/build-goosew.sh                       # bin/goosew, 1.5 to 2.5 min
 bin/goosew --check prog.goose                 # check only
 bin/goosew prog.goose --target c -O2 -o prog.c
-bin/goosew prog.goose --target c -O2 -o prog --run
+bin/goosew prog.goose --target c -O2 -o prog.c --run   # builds and runs prog.c.bin
 ```
+
+[docs/goosew.md](docs/goosew.md) is a how-to for getting assembly from Goose
+through goosew, by C and clang or by WebAssembly (libraries for a C host,
+locating a function's code, upstream goose for comparison), and says what of
+that chain is proved, checked per build or trusted, with routes to verified
+assembly (CompCert, translation validation, SAW proofs of the generated code,
+a proved Goose-to-Wasm translation); `examples/goosew/check.sh` reruns its
+commands.
 
 With the `--bce-cert` patch applied (docs/goosew-certificates.md), goosew
 writes bounds-check certificates `bcecheck` judges:

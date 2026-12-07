@@ -1,0 +1,16 @@
+// The x86-64 machine code of upstream goose's sum_sq_g (the function
+// kernel.goose's export sum_sq calls), as clang -O2 compiled it into
+// kernel.elf, returns the sum of squares, mod 2^64, of an n-element slice,
+// for every n from 0 to 9 and all element values; and reads no memory
+// outside the slice. caller.bc only gives SAW the function's C type.
+enable_experimental;
+m <- llvm_load_module "caller.bc";
+let spec n = do {
+  xs <- llvm_fresh_var "xs" (llvm_array n (llvm_int 64));
+  p <- llvm_alloc_readonly (llvm_array n (llvm_int 64));
+  llvm_points_to p (llvm_term xs);
+  llvm_execute_func [p, llvm_term {{ fromInteger `n : [64] }}];
+  llvm_return (llvm_term {{ sum [ x * x | x <- xs ] }});
+};
+for [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] (\n ->
+  llvm_verify_x86 m "kernel.elf" "sum_sq_g" [] true (spec n) z3);
