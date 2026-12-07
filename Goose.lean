@@ -17,6 +17,9 @@ import Goose.Ref.Typing
 import Goose.Ref.Rename
 import Goose.Ref.State
 import Goose.Ref.Preserve
+import Goose.Ref.Write
+import Goose.Ref.Call
+import Goose.Ref.Soundness
 
 /-!
 # goose-lean

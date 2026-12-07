@@ -272,7 +272,7 @@ theorem RootAt.apart {F : Frame} (hwf : FrameWF F) {ℓ : Loc} {r s : Root} (hr 
   case local.local a b =>
     rw [hr] at hs
     cases hs
-    simp at h
+    exact Goose.Noalias.ne_of_bne h rfl
   case local.param a k =>
     have := hwf.older k ℓ hs
     rw [hr] at this
@@ -286,7 +286,7 @@ theorem RootAt.apart {F : Frame} (hwf : FrameWF F) {ℓ : Loc} {r s : Root} (hr 
   case glob.glob g h' =>
     rw [hr] at hs
     cases hs
-    simp at h
+    exact Goose.Noalias.ne_of_bne h rfl
 
 theorem rootsApart_spec {R S : List Root} (h : rootsApart R S = true) :
     ∀ r ∈ R, ∀ s ∈ S, r.apart s = true := by

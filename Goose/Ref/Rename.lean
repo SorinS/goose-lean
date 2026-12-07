@@ -23,6 +23,17 @@ open Goose.Core
 
 /-! ## Basic facts -/
 
+/-- Membership in a list of variables, decided from `String`'s decidable
+equality: the library's instance goes through `LawfulBEq` and so through
+`Classical.choice`. -/
+def memDec (y : Var) : (l : List Var) → Decidable (y ∈ l)
+  | [] => isFalse (List.not_mem_nil)
+  | x :: l =>
+    if h : y = x then isTrue (h ▸ List.mem_cons_self ..)
+    else match memDec y l with
+      | isTrue h' => isTrue (List.mem_cons_of_mem _ h')
+      | isFalse h' => isFalse (fun hm => (List.mem_cons.mp hm).elim h h')
+
 @[simp] theorem REnv.set_same (ρ : REnv) (x : Var) (r : RVal) : ρ.set x r x = r := by
   simp [REnv.set]
 
@@ -438,8 +449,9 @@ theorem holds_rename {Ψ : KCtx} {Γ : Ctx} {pn : List Var} {A : List (Var × Va
   · simp only [renameEnv, ghostOf_mem hg.snd_nodup hp]
   · apply (Ctx.holds_rename Γ _).2 hρ
     intro y hy
-    by_cases hyA : y ∈ A.map Prod.fst
-    · obtain ⟨p, hp, he⟩ := List.mem_map.mp hyA
+    cases memDec y (A.map Prod.fst) with
+    | isTrue hyA =>
+      obtain ⟨p, hp, he⟩ := List.mem_map.mp hyA
       obtain ⟨y₀⟩ := p
       simp only at he
       subst he
@@ -447,7 +459,8 @@ theorem holds_rename {Ψ : KCtx} {Γ : Ctx} {pn : List Var} {A : List (Var × Va
       simp only [renameEnv, ghostOf_mem hg.snd_nodup hp]
       obtain ⟨i, hi, _⟩ := hg.ref _ hp
       exact (hag _ (by simp [hi])).symm
-    · rw [gh_of_not_mem hyA]
+    | isFalse hyA =>
+      rw [gh_of_not_mem hyA]
       have hny : ghostOf A y = none := by
         apply ghostOf_none
         intro hm

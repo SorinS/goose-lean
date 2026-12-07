@@ -225,9 +225,10 @@ inductive STy (Δ₀ : Sigs) (P : Prog) (fr : FnDef) : KCtx → Ctx → Stmt →
       Fresh Ψ Γ fr x → Ψ y = some i → i.kind ≠ .val →
       STy Δ₀ P fr Ψ Γ (.bindRef x y rb) (Ψ.set x ⟨i.kind, i.roots, rb⟩)
         (.bind x (selfTy i.kind.base (.var y)) :: Γ)
-  /-- `x .= y`: only `x`'s view changes; it takes `y`'s roots. -/
+  /-- `x .= y`: only `x`'s view changes; it takes `y`'s roots. A parameter
+  is a `let` binding and is never rebound (spec §7.1). -/
   | rebind {Ψ Γ x y x₀ k R R' rb'} :
-      Ψ x = some ⟨k, R, true⟩ → Ψ y = some ⟨k, R', rb'⟩ → k ≠ .val →
+      Ψ x = some ⟨k, R, true⟩ → Ψ y = some ⟨k, R', rb'⟩ → k ≠ .val → x ∉ fr.pnames →
       GhostsOK Ψ Γ fr.pnames [(x, x₀)] →
       STy Δ₀ P fr Ψ Γ (.rebind x y) (Ψ.set x ⟨k, R', true⟩)
         (.bind x (selfTy k.base ((Atom.var y).rename [(x, x₀)])) :: Ctx.rename [(x, x₀)] Γ)
