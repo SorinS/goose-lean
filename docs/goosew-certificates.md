@@ -15,7 +15,8 @@ goosew, and, on a build with goosew's latest soundness fix taken out, they
 reject exactly the two removals that fix was for.
 
 The patch: `~/Dev/Goose/patches/goosew-bce-cert.patch` (one commit on
-goose-to-wasm 63e69002, the vendored commit; developed in
+goose-to-wasm 63e69002, the commit vendored when it was made (the copy has
+since moved to dcabf25, onto which the patch is not yet rebased); developed in
 `~/Dev/Goose/goosew-bce.git`, branch `bce-cert`), with
 `goosew-bce-cert.md` beside it for goosew's author.
 

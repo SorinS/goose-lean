@@ -40,7 +40,9 @@ fails() {
 }
 has() { command -v "$1" > /dev/null 2>&1; }
 
-cp "$here"/*.goose "$here"/host.c .
+cp "$here"/*.goose "$here"/host.c "$here"/dlhost.c .
+# A C function's symbol: with a leading underscore on Mach-O.
+if [ "$(uname)" = Darwin ]; then us=_; dl=; else us=; dl=-ldl; fi
 [ -x "$goosew" ] || { echo "no goosew at $goosew (scripts/build-goosew.sh)"; exit 1; }
 
 # 1. Check, run, build.
@@ -55,24 +57,24 @@ check "--cache-dir" "" "$goosew" sumsq.goose --cache-dir cache -O2 -o cached.was
 # 2. A library for a C host.
 check "--header and --emit-runtime" "" sh -c "'$goosew' kernel.goose --target c -O2 --header kernel.h -o kernel.c && '$goosew' --emit-runtime runtime.c"
 check "header declares sum_sq" "int64_t sum_sq(gs_slice arg0);" cat kernel.h
-check "export is an asm label" '__asm__("\\163\\165\\155\\137\\163\\161")' grep g_export kernel.c
-check "C host" "sum_sq = 30" sh -c 'cc -O2 host.c kernel.c runtime.c -o host -lm && ./host'
-if [ "$(uname)" = Darwin ]; then
-  check "Mach-O symbol has no underscore" " T sum_sq$" sh -c 'cc -O2 -c kernel.c -o kernel.o && nm kernel.o'
-  fails "a host without the label does not link" "_sum_sq" sh -c 'sed "/^#ifdef __APPLE__/,/^#endif/d" host.c > host0.c && cc -O2 host0.c kernel.c runtime.c -o host0 -lm'
-fi
-check "--shared" "sum_sq" sh -c "'$goosew' kernel.goose --shared -O2 -o libkernel.so && nm libkernel.so"
+check "export is an asm label with the platform's prefix" '__asm__(G_ASM_SYM("sum\\137sq"))' grep g_export kernel.c
+check "C host, the header as written" "sum_sq = 30" sh -c 'cc -O2 host.c kernel.c runtime.c -o host -lm && ./host'
+check "the export's symbol is C's" " T ${us}sum_sq$" sh -c 'cc -O2 -c kernel.c -o kernel.o && nm kernel.o'
+check "--shared" " T ${us}sum_sq$" sh -c "'$goosew' kernel.goose --shared -O2 -o libkernel.so && nm libkernel.so"
+check "dlsym finds the export" "sum_sq = 30" sh -c "cc dlhost.c -o dlhost $dl && ./dlhost ./libkernel.so"
+check "direct externs link" "^two pids$" "$goosew" extern.goose --target c -O2 -o extern.c --run
 
 # 3. Assembly.
-check "arm64 or host -S" "sum_sq:" sh -c 'cc -O2 -S -fno-asynchronous-unwind-tables -fno-unwind-tables kernel.c -o kernel.s && cat kernel.s'
+check "arm64 or host -S" "^${us}sum_sq:" sh -c 'cc -O2 -S -fno-asynchronous-unwind-tables -fno-unwind-tables kernel.c -o kernel.s && cat kernel.s'
 if [ "$(uname -m)" = arm64 ]; then
-  check "sum_sq's loop (arm64)" "madd	x" sh -c "awk '/^sum_sq:/,/End function/' kernel.s"
+  check "sum_sq's loop (arm64)" "madd	x" sh -c "awk '/^${us}sum_sq:/,/End function/' kernel.s"
   check "no CFI with both flags" "^0$" sh -c 'grep -c cfi_ kernel.s || true'
 fi
-check "x86-64 -S" "imulq" sh -c "cc -O2 -S -target x86_64-apple-macos13 -fno-asynchronous-unwind-tables kernel.c -o kernel-x86.s && awk '/^sum_sq:/,/End function/' kernel-x86.s"
-check "objdump one symbol" "<sum_sq>:" sh -c 'cc -O2 -c kernel.c -o kernel.o && objdump -d --disassemble-symbols=sum_sq kernel.o'
+check "x86-64 -S" "imulq" sh -c "cc -O2 -S -target x86_64-apple-macos13 -fno-asynchronous-unwind-tables kernel.c -o kernel-x86.s && awk '/^_sum_sq:/,/End function/' kernel-x86.s"
+check "objdump one symbol" "<${us}sum_sq>:" sh -c "cc -O2 -c kernel.c -o kernel.o && objdump -d --disassemble-symbols=${us}sum_sq kernel.o"
 check "g_fn numbers from --dump-ir" "g_fn2	sum_sq" sh -c "'$goosew' kernel.goose --target c -O2 --dump-ir | jq -r '.tokens as \$t | .nodes[] | select(.kind==3) | \"g_fn\(.id)\t\(\$t[.token].text)\"'"
-check "goosew axpy not vectorized" "loop not vectorized" sh -c 'cc -O2 -c kernel.c -o /dev/null -Rpass-missed=loop-vectorize'
+check "goosew: axpy vectorized" "mla.4s\|pmulld\|vpmulld" sh -c "awk '/^${us}axpy:/,/End function/' kernel.s"
+check "goosew: clang's remark" "remark: vectorized loop" sh -c 'cc -O2 -c kernel.c -o /dev/null -Rpass=loop-vectorize'
 if has "$goose"; then
   check "upstream: goose -o --header" "gs_i64 sum_sq(sl_i64" sh -c "'$goose' -o up.c kernel.goose --header up.h && cat up.h"
   check "upstream: axpy vectorized" "mla.4s\|pmulld\|vpmulld" sh -c "cc -O2 -S -fno-asynchronous-unwind-tables -fno-unwind-tables up.c -o up.s && awk '/^_axpy:/,/End function/' up.s"

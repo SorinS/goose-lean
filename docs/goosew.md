@@ -6,13 +6,14 @@ code from Goose, through C and through WebAssembly, and an account of what
 of that chain is proved, checked per build, or trusted today, with a
 recommended path to "verified assembly".
 
-Everything below was run on macOS arm64 (Darwin 25.6, Apple clang 21.0.0)
-on 2026-12-07, with goosew v2026.5-2 (vendored commit 63e69002) built by
-upstream goose v2026.5; the proofs also used Homebrew LLVM 20.1.8 (for
+Everything below was run on macOS arm64 (Darwin 25.6, Apple clang 21.0.0),
+first on 2026-12-07 and again on 2026-12-11 with goosew v2026.6-2 (vendored
+commit dcabf25 plus our vectorization patch, `third_party/goosew/patches`)
+built by upstream goose v2026.5; the proofs also used Homebrew LLVM 20.1.8 (for
 bitcode), zig 0.16 (clang 21.1.8, for an x86-64 Linux build), SAW 1.6,
 Node 26.9 and binaryen 132. The outputs quoted are what the commands printed,
 trimmed. `examples/goosew/check.sh` runs the commands again on the files in
-`examples/goosew/` and checks what they print (34 checks; steps whose tools
+`examples/goosew/` and checks what they print (36 checks; steps whose tools
 are missing are skipped):
 
 ```sh
@@ -42,13 +43,14 @@ bin/goosew --version
 ```
 
 ```
-goose-to-wasm v2026.5-2 (Goose v2026.5)
+goose-to-wasm v2026.6-2 (Goose v2026.6)
 ```
 
 The build is `goose build -O2 -o bin/goosew third_party/goosew/selfhost/main.goose`;
-it took 78 s here and prints about 1,400 warnings (`redundant 'as i64'`
+it took 5 min 44 s here and prints about 1,250 warnings (`redundant 'as i64'`
 and the like), which are upstream goose's opinion of goosew's source and
-harmless. goosew finds its standard library in a `stdlib` directory beside
+harmless. (goosew is written for Goose v2026.6 and still builds under
+v2026.5.) goosew finds its standard library in a `stdlib` directory beside
 the executable (the symlink the script makes), else in `GOOSE_STDLIB`;
 `--stdlib DIR` overrides both. A goosew built elsewhere needs a `stdlib`
 beside it or `--stdlib`.
@@ -72,8 +74,8 @@ bad.goose:3:20: error: operator does not accept these operand types: `i32` and `
 ```
 
 Exit status 1 on errors. `--check` runs the checker and the lifetime
-analysis without generating code; on goosew's own 76,000 lines it takes
-0.5 s.
+analysis without generating code; on goosew's own 82,000 lines it takes
+1.3 s.
 
 ### 1.3 Run and build
 
@@ -108,8 +110,8 @@ cc -std=gnu11 -O2 sumsq.c -o sumsq -lm && ./sumsq
 | `--debug` | Checked arithmetic and conversions: `x += 1` on `i64::MAX` wraps to `-9223372036854775808` without it and stops with `goose runtime error: integer overflow (debug): 9223372036854775807 + 1 at i64 (overflow.goose:3)` with it. It adds no `#line` directives. |
 | `--check` | Check only (above). |
 | `--stdlib DIR` | The standard library (above). |
-| `--jobs N\|auto`, `-j N` | Worker threads. Compiling goosew's own source to C (48 MB of C) took 0.76 s with `-j 1` and 0.68 s with `-j auto` on 8 cores. |
-| `--cache-dir DIR` | A content-addressed cache of checked and generated output. The same self-compile: 1.01 s cold, 0.26 s warm. The cache is off with `--shared`, `--header`, `--emit-runtime` and `--run` to C. |
+| `--jobs N\|auto`, `-j N` | Worker threads. Compiling goosew's own source to C (44 MB of C) took 1.57 s with `-j 1` and 1.56 s with `-j auto` on 8 cores (this build, by upstream goose, gains nothing from the workers; a goosew built from its own C takes 0.9 s). |
+| `--cache-dir DIR` | A content-addressed cache of checked and generated output. The same self-compile: 1.88 s cold, 0.24 s warm. The cache is off with `--shared`, `--header`, `--emit-runtime` and `--run` to C. |
 | `--error-format json` | Diagnostics as JSON. |
 | `--cc PATH` | The C compiler for `--run` and `--shared`. |
 | `--dump-ir` | The checked program as JSON (tokens, nodes, types, symbols); used in 3.2 to name functions. |
@@ -120,13 +122,13 @@ cc -std=gnu11 -O2 sumsq.c -o sumsq -lm && ./sumsq
 ### 2.1 A whole program
 
 `bin/goosew sumsq.goose --target c -O2 -o sumsq.c` writes one file
-(5,287 lines for the 11-line `sumsq.goose`) that compiles alone. In order:
+(6,140 lines for the 11-line `sumsq.goose`) that compiles alone. In order:
 
 - A comment and macros describing how the same file builds as one unit
   (the default: everything `static`) or as several (`G_RUNTIME_UNIT`,
   `G_UNITS=n`/`G_UNIT=k`: the program's functions dealt out over units by
   `G_IN_UNIT(slice)` guards, for parallel C compilation of large programs).
-- The runtime, about 3,800 lines: upstream goose's plain-C runtime
+- The runtime, about 5,900 lines: upstream goose's plain-C runtime
   (`third_party/goosew/native/runtime/`, unmodified from aardappel/goose
   2e2bedef, Apache-2.0) and goosew's own native headers (threads, pools,
   storage, images). It includes the platform's headers (`stdio.h`,
@@ -142,7 +144,6 @@ loop is over the slice itself):
 
 ```c
 G_L2 g_t5 g_fn2(int64_t g_base,g_t13 g_s2) {
-g_stack_check();
 ...
 GRef g_v3=g_ref(&g_s2);
 ...
@@ -150,8 +151,9 @@ for(;;) {
 GRef g_v6=g_ref(&g_s2);
 g_v5=g_len(g_v6,5,-1,0);
 if(g_v4>=g_v5)break;
-GRef g_v7=g_element_unchecked(g_v6,5,-1,0,8,g_v4);
-g_t5 g_v8=g_load_nn_5(g_v7);
+unsigned char *g_m7=g_element_unchecked_mem(g_address(g_v6),5,-1,0,8,g_v4);
+GRef g_v7=g_ref(g_m7);
+g_t5 g_v8=g_load_at_5(g_m7);
 ...
 g_t5 g_v12=(g_t5)((uint64_t)g_v10*(uint64_t)g_v11);
 g_t5 g_v13=(g_t5)((uint64_t)g_v9+(uint64_t)g_v12);
@@ -159,14 +161,22 @@ g_t5 g_v13=(g_t5)((uint64_t)g_v9+(uint64_t)g_v12);
 
 Three things about this C matter later:
 
-- A reference is `typedef uintptr_t GRef`: addresses are integers, element
-  addresses are computed in integer arithmetic (`base + i*width`), and
-  every load and store is a `memcpy` through `(unsigned char *)(uintptr_t)r`.
+- A reference is `typedef uintptr_t GRef`: addresses are integers, and
+  loads and stores are bytewise copies (`memcpy`, as `__builtin_memcpy`).
+  An indexed element is the exception since our patch: its address is
+  also a C pointer, `unsigned char *g_m<N>`, computed from the array's
+  base in pointer arithmetic, and plain values are loaded and stored
+  through it (`g_load_at_<T>`, `g_store_at_<T>`); the `GRef` beside it
+  (`g_v7` above) serves whatever takes a reference. Unpatched goosew
+  computes `base + i*width` in integers and converts back at each access,
+  which is what kept clang from vectorizing its loops (3.4).
 - A slice is `struct { GRef base; int64_t len; }`, passed and returned by
   value.
-- Every function starts with `g_stack_check()`, which compares the address
-  of a local, as an integer, with the stack's lower bound
-  (`(uintptr_t)&here - g_native_stack_low < 131072`).
+- Exported functions (below) and recursive ones start with
+  `g_stack_check()`, which compares the address of a local, as an
+  integer, with the stack's lower bound
+  (`(uintptr_t)&here - g_native_stack_low < 131072`). Other functions do
+  not (63e69002 put it in every function).
 
 ### 2.2 A library for a C host
 
@@ -196,11 +206,27 @@ axpy   = 11 21 31 41
 The header (`examples/goosew/kernel.goose`):
 
 ```c
+#pragma once
+#include <stdint.h>
 typedef struct { void *data; int64_t len; } gs_slice;
+#ifdef __cplusplus
+extern "C" {
+#endif
 void goose_init(int argc, char **argv);
 void goose_exit(void);
 int64_t sum_sq(gs_slice arg0);
 void axpy(gs_slice arg0, int32_t arg1, gs_slice arg2);
+#ifdef __cplusplus
+}
+#endif
+```
+
+A `--shared` library's exports are found by name
+(`examples/goosew/dlhost.c`):
+
+```sh
+bin/goosew kernel.goose --shared -O2 -o libkernel.so
+cc dlhost.c -o dlhost && ./dlhost ./libkernel.so          # sum_sq = 30
 ```
 
 ### 2.3 How an `export fn` reaches the C, and its symbol
@@ -208,64 +234,47 @@ void axpy(gs_slice arg0, int32_t arg1, gs_slice arg2);
 The syntax is `export fn name(...)`, or `export "symbol" fn name(...)` to
 give the symbol. goosew compiles the function as an ordinary `g_fn<N>` and
 adds a wrapper, `g_export<N>`, whose **assembler name** is the export's
-name, given with a GNU asm label (the string octal-escaped):
+name, given with a GNU asm label (the string octal-escaped where a
+character is not a letter or a digit) behind the platform's symbol prefix:
 
 ```c
-int64_t g_export2(GForeignSlice g_s1) __asm__("\163\165\155\137\163\161");   /* "sum_sq" */
-int64_t g_export2(GForeignSlice g_s1){
+int64_t g_export2(GForeignSlice g_s2) __asm__(G_ASM_SYM("sum\137sq"));   /* "sum_sq" */
+int64_t g_export2(GForeignSlice g_s2){
 if(g_in_goose)g_panic("exported function called while Goose code is running on this thread (§7.11)");
 if(!g_initialized)gs_panic("goose_init must be called before exported functions");
 g_in_goose=1;
-int64_t g_export_ret=g_fn2(NULL,g_global_regions,(GSlice){g_ref(g_s1.data),g_s1.len});g_in_goose=0;return g_export_ret;}
+int64_t g_export_ret=g_fn2(NULL,g_global_regions,(GSlice){g_ref(g_s2.data),g_s2.len});g_in_goose=0;return g_export_ret;}
 ```
 
 So `grep sum_sq kernel.c` finds nothing: the definition is `g_export2`, and
-the name is only in the octal string. The symbol in the object is exactly
-the label, `sum_sq`:
+the name is only in the string. `G_ASM_SYM` prepends
+`__USER_LABEL_PREFIX__`, the prefix the C compiler gives every C name:
+nothing on Linux (ELF), an underscore on macOS (Mach-O). The symbol in the
+object is therefore the one a C caller of the header's `sum_sq` references:
 
 ```
 $ nm kernel.o | grep sum_sq
-0000000000000000 T sum_sq
-00000000000005f0 t sum_sq.cold.1
-00000000000005fc t sum_sq.cold.2
+0000000000000000 T _sum_sq
+0000000000000710 t _sum_sq.cold.1
+000000000000071c t _sum_sq.cold.2
 ```
 
-On Linux (ELF) that is the C name. On macOS (Mach-O) C names carry a
-leading underscore, so a C host calling the header's `sum_sq` references
-`_sum_sq`, and the link fails:
+and the header links as written, on both. Direct C externs
+(`extern fn getpid() -> i32;`, no library string) are declared the same
+way, `extern g_t4 g_ext_2(void) __asm__(G_ASM_SYM("getpid"));`
+(`examples/goosew/extern.goose`); externs with a library string go through
+`dlsym`.
 
-```
-Undefined symbols for architecture arm64:
-  "_axpy", referenced from:
-      _main in host0-a84943.o
-  "_sum_sq", referenced from:
-      _main in host0-a84943.o
-```
-
-The header goosew writes is therefore unusable as written on macOS, for
-`--header` and `--shared` alike (`dlsym(h, "sum_sq")` on the `--shared`
-dylib returns NULL too: macOS's `dlsym` adds the underscore). Two ways round it: declare the same asm label in the host, as
-`examples/goosew/host.c` does,
-
-```c
-#ifdef __APPLE__
-int64_t sum_sq(gs_slice) __asm__("sum_sq");
-#endif
-```
-
-or name the symbol in Goose with `export "_sum_sq" fn sum_sq(...)` and
-declare it in the host by hand (the header then says `_sum_sq`, which C
-mangles again). The fix belongs in goosew's `cc_emit_export`: prefix
-`__USER_LABEL_PREFIX__`, as upstream goose's runtime does for its libm
-labels (`GS_LIBM_SYM`). The same asm labels name direct C externs
-(`extern fn getpid() -> i32;`, no library string), which therefore fail to
-link on macOS too (`"getpid", referenced from: _main`); `labs` linked at
-`-O2` only because clang folded the call. Externs with a library string go
-through `dlsym` and work.
+Until 45af807 (2026-12-07) the label was the bare name. On macOS the
+object then defined `sum_sq` where C wants `_sum_sq`: the header did not
+link (`Undefined symbols: "_sum_sq"`), `dlsym(h, "sum_sq")` on a
+`--shared` library returned NULL, and direct externs failed to link
+(`"getpid", referenced from: _main`). goose-to-wasm fixed it the day
+after this note was first written; the workaround `examples/goosew/host.c`
+carried is gone.
 
 Upstream goose, for comparison, names the wrapper in C:
-`gs_i64 sum_sq(sl_i64 gs_export_arg0)` calls `static gs_i64 sum_sq_g(void *p0_data, int64_t p0_len)`;
-the symbol is `_sum_sq` on macOS like any C function.
+`gs_i64 sum_sq(sl_i64 gs_export_arg0)` calls `static gs_i64 sum_sq_g(void *p0_data, int64_t p0_len)`.
 
 ## 3. Assembly
 
@@ -276,8 +285,8 @@ cc -O2 -S -fno-asynchronous-unwind-tables -fno-unwind-tables kernel.c -o kernel.
 cc -O0 -S kernel.c -o kernel-O0.s
 cc -O2 -S -target x86_64-apple-macos13 -fno-asynchronous-unwind-tables kernel.c -o kernel-x86.s
 cc -O2 -c kernel.c -o kernel.o
-objdump -d --disassemble-symbols=sum_sq kernel.o
-otool -tV -p sum_sq kernel.o
+objdump -d --disassemble-symbols=_sum_sq kernel.o     # sum_sq on Linux
+otool -tV -p _sum_sq kernel.o
 ```
 
 On Darwin arm64, `-fno-asynchronous-unwind-tables` alone leaves the `.cfi_`
@@ -289,7 +298,7 @@ the macOS SDK; an x86-64 Linux target needs a sysroot (section 5.3 (c) uses
 
 ### 3.2 Finding one function
 
-- **Export it.** The export's symbol (`sum_sq` above) is the easiest
+- **Export it.** The export's symbol (`_sum_sq` above) is the easiest
   handle. At clang `-O2` the static `g_fn<N>` it calls is inlined into it,
   so the export's code is the function's code plus the wrapper.
 - **By `g_fn<N>`.** `--dump-ir` gives the node numbers:
@@ -313,8 +322,8 @@ the macOS SDK; an x86-64 Linux target needs a sysroot (section 5.3 (c) uses
   and `-O2 -fno-inline-functions` keeps the program's functions while
   still inlining the runtime's `always_inline` helpers. Expect LLVM to
   change the signature of a static function: in an x86-64 `-O2
-  -fno-inline-functions` build `g_fn2` lost its unused `env` and `base`
-  arguments and took the slice in `rdi`, `rsi`.
+  -fno-inline-functions` build of 63e69002's C `g_fn2` lost its unused
+  `env` and `base` arguments and took the slice in `rdi`, `rsi`.
 
 ### 3.3 `sum_sq` on arm64, annotated
 
@@ -322,7 +331,7 @@ the macOS SDK; an x86-64 Linux target needs a sysroot (section 5.3 (c) uses
 the export `sum_sq` (`g_fn2` inlined):
 
 ```asm
-sum_sq:                                 ; @"\01sum_sq"   the asm label
+_sum_sq:                                ; @"\01_sum_sq"   the asm label
 	sub	sp, sp, #32
 	stp	x29, x30, [sp, #16]
 	add	x29, sp, #16
@@ -348,17 +357,16 @@ sum_sq:                                 ; @"\01sum_sq"   the asm label
 	...
 LBB0_7:                                 ; four accumulators
 	and	x10, x1, #0x7ffffffffffffffc    ; len rounded down to 4
-	mov	x14, x10
-	mov	x15, x0
+	add	x14, x0, #16
+	mov	x15, x10
 LBB0_8:                                 ; main loop, 4 elements a round
-	ldp	x16, x17, [x15]
-	ldp	x2, x3, [x15, #16]
+	ldp	x16, x17, [x14, #-16]
+	ldp	x2, x3, [x14], #32
 	madd	x8, x16, x16, x8                ; s0 += x*x
 	madd	x11, x17, x17, x11
 	madd	x12, x2, x2, x12
 	madd	x13, x3, x3, x13
-	add	x15, x15, #32
-	subs	x14, x14, #4
+	subs	x15, x15, #4
 	b.ne	LBB0_8
 	add	x8, x11, x8                     ; s = s0 + s1 + s2 + s3
 	add	x11, x13, x12
@@ -366,12 +374,12 @@ LBB0_8:                                 ; main loop, 4 elements a round
 	cmp	x1, x10
 	b.eq	LBB0_12
 LBB0_10:
-	add	x11, x0, x10, lsl #3
-	sub	x10, x1, x10
+	sub	x11, x1, x10
+	add	x10, x0, x10, lsl #3
 LBB0_11:                                ; the remaining 0 to 3 elements
-	ldr	x12, [x11], #8
+	ldr	x12, [x10], #8
 	madd	x8, x12, x12, x8
-	subs	x10, x10, #1
+	subs	x11, x11, #1
 	b.ne	LBB0_11
 LBB0_12:
 	strb	wzr, [x9, _g_in_goose@PAGEOFF]  ; g_in_goose = 0
@@ -387,32 +395,88 @@ lane multiply, so clang unrolls by four instead. At `-O0` the export calls
 `_g_fn2`, which is its own function there. For x86-64 (`-target x86_64-apple-macos13`) the
 same loop is four `imulq`/`addq` pairs per round, also not vectorized.
 
-### 3.4 Where goosew's C costs code: `axpy`
+### 3.4 Vectorization: `axpy`, before and after our patch
 
 `axpy` (`dst[i] += k * src[i]` after `if dst.len != src.len { return; }`)
-loses both bounds checks at goosew `-O2`, but clang does not vectorize it:
+loses both bounds checks at goosew `-O2`. From the vendored goosew
+(with `third_party/goosew/patches/0001-goosew-vectorize.patch`) clang
+vectorizes it, with a run-time overlap check in front, as it does upstream
+goose's C for the same function:
 
 ```
-kernel.c:2719:1: remark: loop not vectorized: instruction cannot be vectorized [-Rpass-analysis=loop-vectorize]
+$ cc -O2 -c kernel.c -o /dev/null -Rpass=loop-vectorize
+kernel.c:2405:8: remark: interleaved loop (interleaved count: 4)            sum_sq: no 64-bit lane multiply
+kernel.c:2456:1: remark: vectorized loop (vectorization width: 4, interleaved count: 4)
 ```
-
-and the loop is one `madd w9, w10, w2, w9` per element. In the LLVM IR
-(`cc -O2 -S -emit-llvm`) every access is an `inttoptr` of an integer
-address computed per iteration (`GRef` arithmetic, 2.1), which LLVM's
-vectorizer cannot reason about. Upstream goose's C for the same function
-indexes typed pointers (`gs_i32 *t5 = &(t4[i_g])`), and clang vectorizes
-it, with a runtime overlap check in front:
 
 ```asm
-LBB4_13:                                ; upstream goose, _axpy, 16 elements a round
+LBB1_15:                                ; _axpy, 16 elements a round
 	ldp	q1, q2, [x10, #-32]
 	ldp	q3, q4, [x10]
 	ldp	q5, q6, [x11, #-32]
 	ldp	q7, q16, [x11], #64
-	mla.4s	v1, v5, v0[0]
+	mla.4s	v1, v5, v0[0]                   ; dst += k * src, four lanes
 	mla.4s	v2, v6, v0[0]
-	...
+	mla.4s	v3, v7, v0[0]
+	mla.4s	v4, v16, v0[0]
+	stp	q1, q2, [x10, #-32]
+	stp	q3, q4, [x10], #64
+	subs	x12, x12, #16
+	b.ne	LBB1_15
 ```
+
+The C it comes from:
+
+```c
+unsigned char *g_m8=g_ptr(g_s3.base)+(uint64_t)g_v7*(uint64_t)4;
+GRef g_v8=g_ref(g_m8);
+g_t4 g_v9=g_load_at_4(g_m8);
+...
+g_store_at_4(g_m8,g_v15);
+```
+
+Unpatched goose-to-wasm (dcabf25, and 63e69002 before it) writes
+`GRef g_v8=g_s3.base+(uintptr_t)((uint64_t)g_v7*(uint64_t)4);` and loads
+through `g_load_nn_4(g_v8)`, and clang leaves the loop at one
+`madd w9, w10, w2, w9` per element:
+
+```
+remark: loop not vectorized: call instruction cannot be vectorized
+remark: loop not vectorized: instruction cannot be vectorized
+```
+
+Two causes, either enough on its own (`~/Dev/Goose/patches/goosew-vectorize.md`
+has the IR):
+
+- The element's address is an integer sum converted to a pointer at each
+  access (`inttoptr` of a value that changes per iteration). LLVM's scalar
+  evolution does not see consecutive accesses off one base: loads are
+  costed as gathers ("the cost-model indicates that vectorization is not
+  beneficial"), stores cannot be analysed.
+- The store is `memcpy(g_ptr(p),&v,sizeof v)`, and macOS's `memcpy` is a
+  macro for `__builtin___memcpy_chk`: to an address of unknown extent it
+  is still a call to `__memcpy_chk` when the loop vectorizer runs.
+
+Measured on eight kernels (`examples/goosew/bench/run.sh`, also with
+`up` for upstream goose or another goosew's path; ns per element, Apple
+M1, clang -O2; the same results from all three compilers):
+
+| Kernel | goosew dcabf25 | goosew, patched | upstream goose v2026.5 |
+|---|---|---|---|
+| `sum_sq32` (i32, by index) | 0.315 | 0.053 | 0.053 |
+| `axpy` (i32) | 0.326 | 0.085 | 0.084 |
+| `to_lower` (bytes, 1:1) | 0.548 | 0.020 | 0.021 |
+| `matvec` (i32) | 0.315 | 0.059 | 0.059 |
+| `checksum` (bytes into u32) | 0.114 | 0.010 | 0.010 |
+| `sum_sq` (i64) | 0.315 | 0.315 | 0.315 |
+| `hex_encode` (bytes, 1:2) | 1.136 | 1.137 | 1.137 |
+| `adler32` | 0.408 | 0.409 | 0.408 |
+
+The last three are not vectorized from either compiler's C (no 64-bit
+lane multiply on NEON; bounds checks left in the loop; a recurrence that
+is not a reduction). Still scalar from goosew's C only: a loop that stores
+into a resizable array reached through a reference, or into a local one
+after a `push`: the data pointer is reloaded after each bytewise store.
 
 ### 3.5 The same through upstream goose
 
@@ -439,7 +503,7 @@ build.) Upstream's C names functions `<name>_g` (`sum_sq_g`), splits a
 slice parameter into a pointer and a length, keeps Goose's names for
 locals (`s_g`, `x_g`), and is shorter: for `kernel.goose` with
 `--header`, 601 lines of its own after preprocessing against goosew's
-1,355 (`examples/goosew/compcert-scan.sh` counts them). From there the assembly
+1,154 (`examples/goosew/compcert-scan.sh` counts them). From there the assembly
 commands of 3.1 apply unchanged.
 
 ## 4. WebAssembly
@@ -449,7 +513,7 @@ bin/goosew sumsq.goose -O2 -o sumsq.wasm                  # the default target, 
 bin/goosew wkernel.goose -O2 --library -o wkernel.wasm    # no main: exports only
 ```
 
-`sumsq.wasm` is 1,636 bytes. Its imports are the host functions every
+`sumsq.wasm` is 1,616 bytes. Its imports are the host functions every
 program may use, in a module called `goose`; the os library adds imports
 from `env` (`gs_os_read_file` and so on):
 
@@ -557,12 +621,16 @@ Both compilers can write a certificate for every check they remove, and
 `bcecheck` (`lake build`) judges it. Upstream goose needs the `--bce-cert`
 patch (`~/Dev/Goose/patches/bce-certificates.patch`; a build is
 `~/Dev/Goose/goose-bce.git/build/goose`); goosew needs
-`~/Dev/Goose/patches/goosew-bce-cert.patch`, which applies to the
-vendored tree:
+`~/Dev/Goose/patches/goosew-bce-cert.patch`, which was made on
+goose-to-wasm 63e69002, the commit vendored until 2026-12-11. It does not
+apply to the tree vendored now (`driver.goose` and `optimizer.goose`
+changed upstream) and awaits a rebase; until then the certificate steps
+use a goosew built from that commit:
 
 ```sh
-cp -R third_party/goosew /tmp/goosew-bce && cd /tmp/goosew-bce
-git apply --exclude='tests/*' ~/Dev/Goose/patches/goosew-bce-cert.patch
+git clone https://github.com/mewhhaha/goose-to-wasm /tmp/goosew-bce && cd /tmp/goosew-bce
+git checkout 63e69002 && git am ~/Dev/Goose/patches/goosew-bce-cert.patch
+cp ~/Dev/Goose/goose-lean.git/third_party/goosew/selfhost/main.build selfhost/   # macOS
 goose build -O2 -o goosew selfhost/main.goose      # 80 s; stdlib/ is beside it
 ```
 
@@ -618,14 +686,14 @@ What is left after CompCert's preprocessing, in each file's own lines:
 
 | | goosew `sumsq.c` | goosew `kernel.c` (`--header`) | goosew runtime unit | upstream `kernel.c` | upstream runtime |
 |---|---|---|---|---|---|
-| `__int128` | 17 | 17 | 3 | 3 | 3 |
+| `__int128` | 19 | 19 | 3 | 3 | 3 |
 | `__asm__` (labels) | 0 | 2 | 0 | 0 | 0 |
 | `__thread` | 0 | 0 | 7 | 0 | 7 |
 | `__atomic_*` | 1 | 0 | 1 | 0 | 2 |
 | `__builtin_elementwise_sqrt` | 0 | 0 | 0 | 2 | 2 |
 | `= {}` | 2 | 0 | 0 | 0 | 0 |
 | `#pragma pack` | 2 | 0 | 2 | 2 | 4 |
-| `__builtin_expect`, `clzll`, `ctzll` | 34 | 34 | 0 | 0 | 0 |
+| `__builtin_expect`, `clzll`, `ctzll`, `bswap16/32/64`, `popcountll`, `addcll`, `subcll` | 52 | 40 | 12 | 0 | 0 |
 
 (`__builtin_offsetof` and `__builtin_va_*` also appear; they come from
 clang's `stddef.h`/`stdarg.h`, CompCert has its own, and its parser
@@ -635,7 +703,9 @@ accepts both.)
 `cparser/Lexer.mll`, `Parser.vy` and the manual, chapter 6):
 
 1. **Asm labels on declarations.** `Parser.vy` has `asm` only as a
-   statement. goosew's exports and direct externs (2.3) are asm labels.
+   statement. goosew's exports and direct externs (2.3) are asm labels
+   (the preprocessing here erases `__asm(x)`, not the `__asm__(...)`
+   goosew writes).
 2. **`__int128`** is not a type to CompCert. goosew's prelude uses it
    unconditionally in its checked-arithmetic helpers
    (`g_checked_binary`, `g_signed_min`), even without `--debug`; both
@@ -683,7 +753,9 @@ programs whose behaviour its C semantics defines. Checked in
   erases `__attribute__` entirely, and `#pragma pack` is not among its
   pragmas (manual 6.1), so it would compile those accesses as aligned ones:
   defined only when the value happens to be aligned. goosew's `memcpy`
-  loads and stores have no such problem.
+  loads and stores have no such problem (its `g_copy` is
+  `__builtin_memcpy` under GCC and Clang and plain `memcpy` for any other
+  compiler, CompCert included).
 
 **What a "CompCert mode" in either compiler would need**, from the above:
 export and extern names without asm labels (plain C names, as upstream

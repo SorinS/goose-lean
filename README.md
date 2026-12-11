@@ -54,7 +54,7 @@ goose --check --bce-cert prog.cert prog.goose   # a compiler with --bce-cert
 
 `third_party/goosew` is goose-to-wasm's compiler
 ([mewhhaha/goose-to-wasm](https://github.com/mewhhaha/goose-to-wasm),
-Apache-2.0): about 76,000 lines of Goose that compile Goose to WebAssembly
+Apache-2.0): about 82,000 lines of Goose that compile Goose to WebAssembly
 or to C, independently of upstream goose. It is here as a second
 implementation of the language to check the formalization's claims
 against: its bounds-check removals, as certificates `bcecheck` can judge,
@@ -62,7 +62,7 @@ and programs on which the two compilers disagree, with the semantics as
 referee. Upstream goose builds it:
 
 ```sh
-scripts/build-goosew.sh                       # bin/goosew, 1.5 to 2.5 min
+scripts/build-goosew.sh                       # bin/goosew, 5 to 6 min
 bin/goosew --check prog.goose                 # check only
 bin/goosew prog.goose --target c -O2 -o prog.c
 bin/goosew prog.goose --target c -O2 -o prog.c --run   # builds and runs prog.c.bin
@@ -76,8 +76,9 @@ assembly (CompCert, translation validation, SAW proofs of the generated code,
 a proved Goose-to-Wasm translation); `examples/goosew/check.sh` reruns its
 commands.
 
-With the `--bce-cert` patch applied (docs/goosew-certificates.md), goosew
-writes bounds-check certificates `bcecheck` judges:
+With the `--bce-cert` patch applied (docs/goosew-certificates.md; made on
+the commit vendored before, 63e69002, and not yet rebased onto this one),
+goosew writes bounds-check certificates `bcecheck` judges:
 
 ```sh
 goosew prog.goose --target c -O2 -o prog.c --bce-cert prog.cert
@@ -85,8 +86,10 @@ goosew prog.goose --target c -O2 -o prog.c --bce-cert prog.cert
 ```
 
 [third_party/goosew/VENDORED.md](third_party/goosew/VENDORED.md) says
-which commit it is, what was copied and our one addition;
-`scripts/vendor-goosew.sh` refreshes it.
+which commit it is, what was copied and our changes: a sidecar for the
+macOS build, and one patch of ours on top (clang vectorizes loops over
+slices and arrays from its C; docs/goosew.md 3.4), which
+`scripts/vendor-goosew.sh` re-applies when it refreshes the copy.
 
 ## What is modelled
 
