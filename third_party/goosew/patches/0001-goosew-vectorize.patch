@@ -1,0 +1,508 @@
+From 9ae00eef7bf51d7d302b239c1298916c9148e63f Mon Sep 17 00:00:00 2001
+From: SorinS <ssuciu@gmail.com>
+Date: Fri, 11 Dec 2026 14:08:19 +0000
+Subject: [PATCH] Native C: reach indexed elements through pointers so C
+ compilers vectorize the loops
+
+A GRef is an integer, and an indexed element's address was an integer sum
+(g_s<N>.base + i*width, or g_element_unchecked's result) converted back
+to a pointer inside each load and store. To clang that is an unrelated
+address per iteration, a gather: `for i in 0..a.len { s += a[i] * a[i]; }`
+over i32s was left scalar ("the cost-model indicates that vectorization is
+not beneficial"), and so was every loop that stores to an element. A
+second, separate obstacle for stores: where <string.h> is fortified (macOS;
+glibc with _FORTIFY_SOURCE) the memcpy in g_store_<T> to an address of
+unknown extent is a __memcpy_chk call until after the loop vectorizer has
+run ("call instruction cannot be vectorized").
+
+An indexed element now also has its address as a C pointer,
+`unsigned char *g_m<N>`, computed in pointer arithmetic from the array's
+base (g_ptr(g_s<N>.base) + i*width, g_s<N>.data + i*width, or the new
+g_element_unchecked_mem / g_element_at_mem), with the GRef g_v<N> beside
+it for everything that takes one. Loads and stores of plain values go
+through the pointer (g_load_at_<T>, g_store_at_<T>), a field of an element
+is the element's pointer plus its offset, and packed fields are read
+through it. The per-type load and store helpers copy with g_copy, which is
+__builtin_memcpy under GCC and Clang. Bounds checks are where they were,
+values are still copied bytewise (no alignment or type-based aliasing
+assumption is added), and no restrict is used: clang vectorizes a loop
+with two arrays behind its own run-time overlap check.
+
+With clang -O2 on arm64, sum of squares over i32, axpy, a byte-to-byte
+transform, the inner loop of a matrix-vector product and a byte checksum
+now vectorize and run 3.8 to 27 times faster, at the speed of upstream
+Goose's C for the same functions. Loops that keep a bounds check, 64-bit
+multiplies on NEON and non-reduction recurrences are unchanged, as are
+stores into a resizable array reached through a reference (its data
+pointer is reloaded after each bytewise store). The emitted C grows by 3%
+for the compiler itself.
+---
+ native/storage.h                 |  46 ++++++++++----
+ selfhost/codegen_c.goose         | 102 +++++++++++++++++++++++--------
+ selfhost/codegen_c_storage.goose |   5 +-
+ tests/test_native_c_codegen.py   |  90 +++++++++++++++++++++++++++
+ 4 files changed, 203 insertions(+), 40 deletions(-)
+
+diff --git a/native/storage.h b/native/storage.h
+index c16f236..3e42fa3 100644
+--- a/native/storage.h
++++ b/native/storage.h
+@@ -366,6 +366,15 @@ static GS_INLINE void g_map_header(GPublication *link,uintptr_t source,uintptr_t
+ }
+ #define g_ref(p) ((GRef)(uintptr_t)(p))
+ #define g_ptr(r) ((unsigned char *)(uintptr_t)(r))
++/* A fixed-size copy that is a load or a store to the optimizer from the start.
++   Where <string.h> is fortified (macOS, glibc with _FORTIFY_SOURCE) a memcpy
++   to an address of unknown extent stays a __memcpy_chk call until after the
++   loop vectorizer has run, and a loop that stores through it stays scalar. */
++#if (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
++#define g_copy(d,s,n) __builtin_memcpy((d),(s),(n))
++#else
++#define g_copy(d,s,n) memcpy((d),(s),(n))
++#endif
+ static GS_INLINE unsigned char *g_address(GRef ref) { if(__builtin_expect(!ref,0))g_panic("null reference");return (unsigned char *)(uintptr_t)ref; }
+ static GS_INLINE GRegion *g_array_region(GRef header) {
+     GRegion *reg;memcpy(&reg,g_address(header)+offsetof(GArray,region),sizeof reg);return reg;
+@@ -410,18 +419,26 @@ static GS_INLINE int64_t g_cap(GRef r,int kind,int64_t fixed) {
+     if(kind==2 && fixed>=0) return fixed;
+     GRegion *reg; memcpy(&reg,g_address(r)+offsetof(GArray,region),sizeof reg);if(!reg)return 0;return reg->capacity;
+ }
+-static GS_INLINE GRef g_element_unchecked_ptr(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index) {
++/* An element's address as a pointer: the array's base plus an offset, in
++   pointer arithmetic. Code that loads or stores through it (g_load_at_<T>,
++   g_store_at_<T>) keeps the base out of a loop and the accesses consecutive
++   for the C compiler; an address that went through GRef is an integer sum
++   converted back on each access, which stops loop vectorization. */
++static GS_INLINE unsigned char *g_element_unchecked_mem(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index) {
+     if(kind==3 || kind==4) {
+         unsigned char *base; memcpy(&base,p+offsetof(GArray,data),sizeof base);
+-        if(!width) return base?(GRef)(uintptr_t)base:(GRef)(uintptr_t)&g_empty_byte;
+-        return (GRef)(uintptr_t)(base+(uint64_t)index*(uint64_t)width);
++        if(!width) return base?base:&g_empty_byte;
++        return base+(uint64_t)index*(uint64_t)width;
+     }
+-    if(kind==5) { GRef base; memcpy(&base,p+offsetof(GSlice,base),sizeof base); return base+(uintptr_t)((uint64_t)index*(uint64_t)width); }
+-    if(kind==0) return (GRef)(uintptr_t)(p+(uint64_t)index*(uint64_t)width);
++    if(kind==5) { GRef base; memcpy(&base,p+offsetof(GSlice,base),sizeof base); return g_ptr(base)+(uint64_t)index*(uint64_t)width; }
++    if(kind==0) return p+(uint64_t)index*(uint64_t)width;
+     int64_t bytes=prefix;
+     if(kind==1 && !bytes)bytes=gs_uleb_size(p);
+     if(kind==2 && fixed<0)bytes=8;
+-    return (GRef)(uintptr_t)(p+(uint64_t)bytes+(uint64_t)index*(uint64_t)width);
++    return p+(uint64_t)bytes+(uint64_t)index*(uint64_t)width;
++}
++static GS_INLINE GRef g_element_unchecked_ptr(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index) {
++    return g_ref(g_element_unchecked_mem(p,kind,fixed,prefix,width,index));
+ }
+ static GS_INLINE GRef g_element_unchecked(GRef r,int kind,int64_t fixed,int prefix,int64_t width,int64_t index) {
+     return g_element_unchecked_ptr(g_address(r),kind,fixed,prefix,width,index);
+@@ -429,24 +446,24 @@ static GS_INLINE GRef g_element_unchecked(GRef r,int kind,int64_t fixed,int pref
+ static GS_INLINE GRef g_element_unchecked_nn(GRef r,int kind,int64_t fixed,int prefix,int64_t width,int64_t index) {
+     return g_element_unchecked_ptr(g_ptr(r),kind,fixed,prefix,width,index);
+ }
+-static GS_INLINE GRef g_element_at_ptr(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index,int allow_end,const char *file,int line) {
++static GS_INLINE unsigned char *g_element_at_mem(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index,int allow_end,const char *file,int line) {
+     if(kind==3 || kind==4) {
+         int64_t len; memcpy(&len,p+offsetof(GArray,len),sizeof len);
+         if(__builtin_expect(allow_end?((uint64_t)index>(uint64_t)len):((uint64_t)index>=(uint64_t)len),0)) g_index_fail(index,len,file,line);
+         unsigned char *data; memcpy(&data,p+offsetof(GArray,data),sizeof data);
+-        if(!width) return data?(GRef)(uintptr_t)data:(GRef)(uintptr_t)&g_empty_byte;
+-        if(allow_end && !data) return (GRef)(uintptr_t)&g_empty_byte;
+-        return (GRef)(uintptr_t)(data+(uint64_t)index*(uint64_t)width);
++        if(!width) return data?data:&g_empty_byte;
++        if(allow_end && !data) return &g_empty_byte;
++        return data+(uint64_t)index*(uint64_t)width;
+     }
+     if(kind==5) {
+         int64_t len; memcpy(&len,p+offsetof(GSlice,len),sizeof len);
+         if(__builtin_expect(allow_end?((uint64_t)index>(uint64_t)len):((uint64_t)index>=(uint64_t)len),0)) g_index_fail(index,len,file,line);
+         GRef base; memcpy(&base,p+offsetof(GSlice,base),sizeof base);
+-        return base+(uintptr_t)((uint64_t)index*(uint64_t)width);
++        return g_ptr(base)+(uint64_t)index*(uint64_t)width;
+     }
+     if(kind==0) {
+         if(__builtin_expect(allow_end?((uint64_t)index>(uint64_t)fixed):((uint64_t)index>=(uint64_t)fixed),0)) g_index_fail(index,fixed,file,line);
+-        return (GRef)(uintptr_t)(p+(uint64_t)index*(uint64_t)width);
++        return p+(uint64_t)index*(uint64_t)width;
+     }
+     int64_t len=g_len_ptr(p,kind,fixed,prefix);
+     if(__builtin_expect(allow_end?((uint64_t)index>(uint64_t)len):((uint64_t)index>=(uint64_t)len),0)) g_index_fail(index,len,file,line);
+@@ -454,7 +471,10 @@ static GS_INLINE GRef g_element_at_ptr(unsigned char *p,int kind,int64_t fixed,i
+     if(kind==1 && !bytes)bytes=gs_uleb_size(p);
+     if(kind==2 && fixed<0)bytes=8;
+     if(__builtin_expect(width && index>(INT64_MAX-bytes)/width,0))g_panic("array offset overflow");
+-    return (GRef)(uintptr_t)(p+(uint64_t)bytes+(uint64_t)index*(uint64_t)width);
++    return p+(uint64_t)bytes+(uint64_t)index*(uint64_t)width;
++}
++static GS_INLINE GRef g_element_at_ptr(unsigned char *p,int kind,int64_t fixed,int prefix,int64_t width,int64_t index,int allow_end,const char *file,int line) {
++    return g_ref(g_element_at_mem(p,kind,fixed,prefix,width,index,allow_end,file,line));
+ }
+ static GS_INLINE GRef g_element_at(GRef r,int kind,int64_t fixed,int prefix,int64_t width,int64_t index,int allow_end,const char *file,int line) {
+     return g_element_at_ptr(g_address(r),kind,fixed,prefix,width,index,allow_end,file,line);
+diff --git a/selfhost/codegen_c.goose b/selfhost/codegen_c.goose
+index 98821c4..d19039a 100644
+--- a/selfhost/codegen_c.goose
++++ b/selfhost/codegen_c.goose
+@@ -699,6 +699,27 @@ fn cc_ref_temp(f: CcBody&) -> i64 {
+ fn cc_ref_start(f: CcBody&) -> i64 {
+     let id = f.serial; f.serial++; cc_id(f.out, "GRef g_v", id); cc_text(f.out, "="); return id;
+ }
++// An element's address as a C pointer, `g_m<id>`, with the GRef `g_v<id>`
++// (cc_mem_end) for everything that takes one. A GRef is an integer: an
++// address made by adding to one is converted back to a pointer at each load
++// and store, and the C compiler's loop optimizer no longer sees one base
++// with consecutive offsets, so the loop is not vectorized. Loads and stores
++// of plain values go through the pointer instead (cc_load, cc_store).
++fn cc_mem_start(f: CcBody&) -> i64 {
++    let id = f.serial; f.serial++; cc_id(f.out, "unsigned char *g_m", id); cc_text(f.out, "="); return id;
++}
++fn cc_mem_end(f: CcBody&, id: i64) { f.out.format(";\nGRef g_v", id, "=g_ref(g_m", id, ");\n"); }
++// Whether a place of this type is worth a pointer: a value loaded and stored
++// by a plain copy, or a struct whose fields may be.
++fn cc_mem_type(p: Program&, type_id: i64) -> bool {
++    return cc_simple_store(p, type_id) || cc_kind(p, type_id) == TY_STRUCT && !cc_image_type(p, type_id) && !cc_self_run(p, type_id);
++}
++// The C pointer of a place: its `g_m` when it has one.
++fn cc_place_mem(f: CcBody&, place: CcPlace) {
++    if place.pointer { cc_id(f.out, "g_m", place.address); return; }
++    if place.nonnull { cc_text(f.out, "g_ptr("); } else { cc_text(f.out, "g_address("); }
++    cc_id(f.out, "g_v", place.address); cc_text(f.out, ")");
++}
+ fn cc_val_start(p: Program&, f: CcBody&, type_id: i64) -> i64 {
+     if cc_kind(p, type_id) == TY_VOID { return -1; }
+     if type_id < 0 || cc_indirect(p, type_id) || cc_self_run(p, type_id) || cc_image_type(p, type_id) ||
+@@ -951,13 +972,14 @@ fn cc_physical_load_name(p: Program&, type_id: i64) -> const u8[:] {
+     if cc_relative_cell(p, type_id) && p.types[type_id].length_storage == 0 { return "g_packed_load_"; }
+     return "g_load_";
+ }
+-fn cc_load(p: Program&, f: CcBody&, ref: i64, type_id: i64, nonnull: bool = false, packed: bool = false) -> i64 {
++fn cc_load(p: Program&, f: CcBody&, ref: i64, type_id: i64, nonnull: bool = false, packed: bool = false, pointer: bool = false) -> i64 {
+     if cc_self_run(p, type_id) { return cc_alias_temp(p, f, type_id, ref); }
+     if cc_self_relative_image(p, type_id) { cc_fail(p, f.function, "c: relative image load requires its bounded owner view"); return -1; }
+     if !cc_image_type(p, type_id) && cc_result_location(p, type_id) && cc_relative_fields(p, type_id, true) {
+         return cc_alias_temp(p, f, type_id, ref);
+     }
+     let value = cc_val_start(p, f, type_id); if value < 0 { return value; }
++    if pointer && nonnull && !packed && cc_simple_store(p, type_id) { f.out.format("g_load_at_", type_id, "(g_m", ref, ");\n"); return value; }
+     if packed { cc_id(f.out, cc_physical_load_name(p, type_id), type_id); }
+     else if nonnull { cc_id(f.out, "g_load_nn_", type_id); }
+     else { cc_id(f.out, "g_load_", type_id); }
+@@ -1001,7 +1023,7 @@ recursive fn cc_read(p: Program&, f: CcBody&, place: CcPlace, wanted: i64, node:
+         cc_text(f.out, "("); cc_id(f.out, "g_v", place.address); cc_text(f.out, ");\n");
+         return cc_convert(p, f, value, place.type_id, wanted, node);
+     }
+-    return cc_load(p, f, place.address, wanted, place.nonnull);
++    return cc_load(p, f, place.address, wanted, place.nonnull, false, place.pointer);
+ }
+ fn cc_relative_origin(p: Program&, out: u8[>..]&, type_id: i64) {
+     let pool = p.types[type_id].pool;
+@@ -1054,7 +1076,7 @@ fn cc_write(p: Program&, f: CcBody&, place: CcPlace, value: i64, node: i64) {
+     if place.form == CC_REGISTER && cc_relative_cell(p, place.type_id) {
+         cc_text(f.out, "memmove(g_address("); cc_id(f.out, "g_v", place.address); cc_text(f.out, "),&"); cc_id(f.out, "g_v", value); cc_text(f.out, ",sizeof(GRef));\n"); return;
+     }
+-    cc_store(p, f, place.address, value, place.type_id, node, place.nonnull);
++    cc_store(p, f, place.address, value, place.type_id, node, place.nonnull, place.pointer);
+ }
+ fn cc_value_form(p: Program&, type_id: i64) -> i64 { if cc_relative_cell(p, type_id) || cc_kind(p, type_id) == TY_INT && p.types[type_id].storage != 0 { return CC_REGISTER; } return CC_NATIVE; }
+ recursive fn cc_copy_tuple(p: Program&, f: CcBody&, target: i64, value: i64, type_id: i64) {
+@@ -1069,7 +1091,7 @@ recursive fn cc_copy_tuple(p: Program&, f: CcBody&, target: i64, value: i64, typ
+     }
+     f.work.resize(start);
+ }
+-recursive fn cc_store(p: Program&, f: CcBody&, ref: i64, value: i64, type_id: i64, node: i64 = -1, nonnull: bool = false) {
++recursive fn cc_store(p: Program&, f: CcBody&, ref: i64, value: i64, type_id: i64, node: i64 = -1, nonnull: bool = false, pointer: bool = false) {
+     if ref < 0 || value < 0 { return; }
+     if cc_self_run(p, type_id) {
+         let receiving = cc_run_require(p, f, ref, node); let source = cc_run_require(p, f, cc_temporary_ref(f, value), node);
+@@ -1083,6 +1105,7 @@ recursive fn cc_store(p: Program&, f: CcBody&, ref: i64, value: i64, type_id: i6
+         cc_text(f.out, ","); if (p.types[type_id].flags & TF_OPTIONAL) != 0 { cc_text(f.out, "1"); } else { cc_text(f.out, "0"); }
+         cc_text(f.out, ","); cc_relative_origin(p, f.out, type_id); cc_text(f.out, ","); var location = node; if location < 0 { location = f.function; } cc_location(p, f, location); cc_text(f.out, ");\n"); return;
+     }
++    if pointer && nonnull && cc_simple_store(p, type_id) { f.out.format("g_store_at_", type_id, "(g_m", ref, ",g_v", value, ");\n"); return; }
+     if nonnull { cc_id(f.out, "g_store_nn_", type_id); } else { cc_id(f.out, "g_store_", type_id); }
+     cc_text(f.out, "("); cc_id(f.out, "g_v", ref); cc_text(f.out, ","); cc_id(f.out, "g_v", value); cc_text(f.out, ");\n");
+ }
+@@ -1246,7 +1269,11 @@ recursive fn cc_place_location(p: Program&, f: CcBody&, node: i64) -> CcPlace {
+            n.symbol < p.nodes.len && p.nodes[n.symbol].kind == N_FIELD {
+             let width = cc_frame_size(p, type_id); let size = cc_frame_size(p, base.type_id);
+             if size > 0 && width > 0 && offset >= 0 && width <= size && offset <= size - width {
+-                if offset == 0 && base.nonnull { return CcPlace { type_id: type_id, address: base.address, nonnull: true }; }
++                if offset == 0 && base.nonnull { return CcPlace { type_id: type_id, address: base.address, nonnull: true, pointer: base.pointer }; }
++                if base.pointer && base.nonnull && cc_mem_type(p, type_id) {
++                    let mem = cc_mem_start(f); cc_id(f.out, "g_m", base.address); cc_text(f.out, "+"); cc_number(f.out, offset); cc_mem_end(f, mem);
++                    return CcPlace { type_id: type_id, address: mem, nonnull: true, pointer: true };
++                }
+                 let ref = cc_ref_start(f);
+                 if base.nonnull { cc_id(f.out, "g_v", base.address); cc_text(f.out, "+(uintptr_t)"); cc_number(f.out, offset); cc_text(f.out, ";\n"); }
+                 else if offset == 0 { cc_text(f.out, "g_ref(g_address("); cc_id(f.out, "g_v", base.address); cc_text(f.out, "));\n"); }
+@@ -1269,6 +1296,13 @@ recursive fn cc_place_location(p: Program&, f: CcBody&, node: i64) -> CcPlace {
+                     cc_text(f.out, ".len,0))g_index_fail("); cc_id(f.out, "g_v", index); cc_text(f.out, ","); cc_id(f.out, "g_s", sym);
+                     cc_text(f.out, ".len,"); cc_location(p, f, node); cc_text(f.out, ");\n");
+                 }
++                if width != 0 && cc_mem_type(p, type_id) {
++                    let mem = cc_mem_start(f);
++                    if cc_kind(p, stype) == TY_SLICE { cc_text(f.out, "g_ptr("); cc_id(f.out, "g_s", sym); cc_text(f.out, ".base)"); }
++                    else { cc_id(f.out, "g_s", sym); cc_text(f.out, ".data"); }
++                    cc_text(f.out, "+(uint64_t)"); cc_id(f.out, "g_v", index); cc_text(f.out, "*(uint64_t)"); cc_number(f.out, width); cc_mem_end(f, mem);
++                    return CcPlace { type_id: type_id, address: mem, nonnull: true, pointer: true };
++                }
+                 let ref = cc_ref_start(f);
+                 if cc_kind(p, stype) == TY_SLICE {
+                     cc_id(f.out, "g_s", sym); cc_text(f.out, ".base+(uintptr_t)((uint64_t)"); cc_id(f.out, "g_v", index);
+@@ -1305,6 +1339,14 @@ recursive fn cc_place_location(p: Program&, f: CcBody&, node: i64) -> CcPlace {
+             }
+             cc_fail(p, node, "c: variable element indexing requires a checked traversal cursor"); return CcPlace { type_id: -1, address: -1 };
+         }
++        if cc_mem_type(p, type_id) {
++            let mem = cc_mem_start(f);
++            if (n.flags & F_BOUNDS_PROVEN) != 0 { cc_text(f.out, "g_element_unchecked_mem("); } else { cc_text(f.out, "g_element_at_mem("); }
++            cc_place_mem(f, base_place); cc_text(f.out, ","); cc_array_args(p, f.out, array); cc_text(f.out, ","); cc_id(f.out, "g_v", index);
++            if (n.flags & F_BOUNDS_PROVEN) == 0 { cc_text(f.out, ",0,"); cc_location(p, f, node); }
++            cc_text(f.out, ")"); cc_mem_end(f, mem);
++            return CcPlace { type_id: type_id, address: mem, nonnull: true, pointer: true };
++        }
+         let ref = cc_ref_start(f);
+         if (n.flags & F_BOUNDS_PROVEN) != 0 {
+             if base_place.nonnull { cc_text(f.out, "g_element_unchecked_nn("); } else { cc_text(f.out, "g_element_unchecked("); }
+@@ -1819,9 +1861,11 @@ inline fn cc_match_helper_at(buf: const u8[:], at: i64, to: i64, limit: i64, nex
+     var plen: i64 = 0;
+     if c2 == 'l' {
+         if cc_match_bytes(buf, p2, to, "load_nn_") { kind = CC_H_LOAD; plen = 8; }
++        else if cc_match_bytes(buf, p2, to, "load_at_") { kind = CC_H_LOAD; plen = 8; }
+         else if cc_match_bytes(buf, p2, to, "load_") { kind = CC_H_LOAD; plen = 5; }
+     } else if c2 == 's' {
+         if cc_match_bytes(buf, p2, to, "store_nn_") { kind = CC_H_STORE; plen = 9; }
++        else if cc_match_bytes(buf, p2, to, "store_at_") { kind = CC_H_STORE; plen = 9; }
+         else if cc_match_bytes(buf, p2, to, "store_value_") { kind = CC_H_STORE; plen = 12; }
+         else if cc_match_bytes(buf, p2, to, "store_") { kind = CC_H_STORE; plen = 6; }
+         else if cc_match_bytes(buf, p2, to, "self_skip_") { kind = CC_H_SELF_SKIP; plen = 10; }
+@@ -1938,9 +1982,11 @@ fn cc_emit_helper_item(p: Program&, decls: u8[>..]&, defs: u8[>..]&, id: i64, ki
+                 }
+             } else {
+                 if small { cc_text(decls, "static GS_INLINE "); } else { cc_text(decls, "static inline "); }
+-                cc_type(decls, id); cc_id(decls, " g_load_", id); cc_text(decls, "(GRef p) {"); cc_type(decls, id); cc_text(decls, " v; memcpy(&v,g_address(p),sizeof v); return v;}\n");
++                cc_type(decls, id); cc_id(decls, " g_load_", id); cc_text(decls, "(GRef p) {"); cc_type(decls, id); cc_text(decls, " v; g_copy(&v,g_address(p),sizeof v); return v;}\n");
+                 if small { cc_text(decls, "static GS_INLINE "); } else { cc_text(decls, "static inline "); }
+-                cc_type(decls, id); cc_id(decls, " g_load_nn_", id); cc_text(decls, "(GRef p) {"); cc_type(decls, id); cc_text(decls, " v; memcpy(&v,g_ptr(p),sizeof v); return v;}\n");
++                cc_type(decls, id); cc_id(decls, " g_load_at_", id); cc_text(decls, "(const unsigned char *p) {"); cc_type(decls, id); cc_text(decls, " v; g_copy(&v,p,sizeof v); return v;}\n");
++                if small { cc_text(decls, "static GS_INLINE "); } else { cc_text(decls, "static inline "); }
++                cc_type(decls, id); cc_id(decls, " g_load_nn_", id); cc_text(decls, "(GRef p) {return "); cc_id(decls, "g_load_at_", id); cc_text(decls, "(g_ptr(p));}\n");
+             }
+         }
+     } else if kind == CC_H_STORE {
+@@ -1951,8 +1997,9 @@ fn cc_emit_helper_item(p: Program&, decls: u8[>..]&, defs: u8[>..]&, id: i64, ki
+         if cc_simple_store(p, id) {
+             let small = cc_frame_size(p, id) <= 64;
+             let qual = if small { "static GS_INLINE void " } else { "static inline void " };
+-            cc_text(decls, qual); cc_id(decls, "g_store_", id); cc_text(decls, "(GRef p,"); cc_type(decls, id); cc_text(decls, " v){memcpy(g_address(p),&v,sizeof v);}\n");
+-            cc_text(decls, qual); cc_id(decls, "g_store_nn_", id); cc_text(decls, "(GRef p,"); cc_type(decls, id); cc_text(decls, " v){memcpy(g_ptr(p),&v,sizeof v);}\n");
++            cc_text(decls, qual); cc_id(decls, "g_store_", id); cc_text(decls, "(GRef p,"); cc_type(decls, id); cc_text(decls, " v){g_copy(g_address(p),&v,sizeof v);}\n");
++            cc_text(decls, qual); cc_id(decls, "g_store_at_", id); cc_text(decls, "(unsigned char *p,"); cc_type(decls, id); cc_text(decls, " v){g_copy(p,&v,sizeof v);}\n");
++            cc_text(decls, qual); cc_id(decls, "g_store_nn_", id); cc_text(decls, "(GRef p,"); cc_type(decls, id); cc_text(decls, " v){"); cc_id(decls, "g_store_at_", id); cc_text(decls, "(g_ptr(p),v);}\n");
+         } else {
+             cc_text(decls, "static void "); cc_helper_name(p, decls, "g_store_", id); cc_text(decls, "(GRef p,"); cc_helper_value(p, decls, id, "v"); cc_text(decls, ");\n");
+             if !cc_helper_indirect(p, id) { decls.format("#define g_store_nn_", id, " g_store_", id, "\n"); }
+@@ -3113,13 +3160,18 @@ recursive fn cc_loop(p: Program&, f: CcBody&, node: i64) -> i64 {
+         }
+         f.exits[f.exits.len - 1].again_regions = f.region_live;
+         if base >= 0 {
+-            let ref = cc_ref_start(f);
+-            if cursor >= 0 { cc_id(f.out, "g_v", cursor); cc_text(f.out, ";\n"); }
+-            else { cc_text(f.out, "g_element_unchecked("); cc_id(f.out, "g_v", base); cc_text(f.out, ","); cc_array_args(p, f.out, array); cc_text(f.out, ","); cc_id(f.out, "g_v", counter); cc_text(f.out, ");\n"); }
+-            let element = p.types[array].element;
++            let element = p.types[array].element; let pointer = cursor < 0 && cc_simple_store(p, element);
++            var ref = -1;
++            if pointer {
++                ref = cc_mem_start(f); cc_text(f.out, "g_element_unchecked_mem(g_address("); cc_id(f.out, "g_v", base); cc_text(f.out, "),"); cc_array_args(p, f.out, array); cc_text(f.out, ","); cc_id(f.out, "g_v", counter); cc_text(f.out, ")"); cc_mem_end(f, ref);
++            } else {
++                ref = cc_ref_start(f);
++                if cursor >= 0 { cc_id(f.out, "g_v", cursor); cc_text(f.out, ";\n"); }
++                else { cc_text(f.out, "g_element_unchecked("); cc_id(f.out, "g_v", base); cc_text(f.out, ","); cc_array_args(p, f.out, array); cc_text(f.out, ","); cc_id(f.out, "g_v", counter); cc_text(f.out, ");\n"); }
++            }
+             var value = ref;
+             if (p.nodes[binding].flags & F_REFERENCE) == 0 || cc_kind(p, element) == TY_REF {
+-                value = cc_load(p, f, ref, element, cursor < 0, cursor >= 0);
++                value = cc_load(p, f, ref, element, cursor < 0, cursor >= 0, pointer);
+             }
+             cc_id(f.out, "g_s", p.nodes[binding].symbol); cc_text(f.out, "="); cc_id(f.out, "g_v", value); cc_text(f.out, ";\n");
+         } else {
+@@ -4007,9 +4059,9 @@ recursive fn cc_assignment(p: Program&, f: CcBody&, node: i64) {
+                 if value >= 0 { cc_id(f.out, "g_s", p.nodes[n.left].symbol); cc_text(f.out, "="); cc_id(f.out, "g_v", value); cc_text(f.out, ";\n"); }
+                 return;
+             }
+-            let place = cc_place_location(p, f, n.left); var ref = place.address; var nn = place.nonnull;
+-            if n.integer != T_DOTASSIGN && cc_kind(p, p.nodes[n.left].type_id) == TY_REF { ref = cc_read(p, f, place, p.nodes[n.left].type_id, n.left); nn = false; }
+-            if value >= 0 { cc_store(p, f, ref, value, target_type, node, nn); }
++            let place = cc_place_location(p, f, n.left); var ref = place.address; var nn = place.nonnull; var mem = place.pointer;
++            if n.integer != T_DOTASSIGN && cc_kind(p, p.nodes[n.left].type_id) == TY_REF { ref = cc_read(p, f, place, p.nodes[n.left].type_id, n.left); nn = false; mem = false; }
++            if value >= 0 { cc_store(p, f, ref, value, target_type, node, nn, mem); }
+             return;
+         }
+         // Compound assignment with yielding RHS: evaluate RHS first so LHS local is read AFTER resume.
+@@ -4086,8 +4138,7 @@ recursive fn cc_assignment(p: Program&, f: CcBody&, node: i64) {
+                         let value = cc_to(p, f, n.right, ftype, true);
+                         if value >= 0 {
+                             cc_text(f.out, "(("); cc_type(f.out, btype); cc_text(f.out, "*)");
+-                            if base.nonnull { cc_text(f.out, "g_ptr("); } else { cc_text(f.out, "g_address("); }
+-                            cc_id(f.out, "g_v", base.address); cc_text(f.out, "))->"); cc_id(f.out, "f", pfidx);
++                            cc_place_mem(f, base); cc_text(f.out, ")->"); cc_id(f.out, "f", pfidx);
+                             cc_text(f.out, "="); cc_id(f.out, "g_v", value); cc_text(f.out, ";\n");
+                         }
+                         return;
+@@ -4096,9 +4147,9 @@ recursive fn cc_assignment(p: Program&, f: CcBody&, node: i64) {
+             }
+         }
+     }
+-    var type_id: i64 = p.nodes[n.left].type_id; let place = cc_place_location(p, f, n.left); var ref = place.address; var nn = place.nonnull;
++    var type_id: i64 = p.nodes[n.left].type_id; let place = cc_place_location(p, f, n.left); var ref = place.address; var nn = place.nonnull; var mem = place.pointer;
+     if n.integer == T_DOTASSIGN { type_id = cc_place_type(p, n.left); }
+-    if n.integer != T_DOTASSIGN && cc_kind(p, type_id) == TY_REF { ref = cc_read(p, f, place, type_id, n.left); type_id = p.types[type_id].element; nn = false; }
++    if n.integer != T_DOTASSIGN && cc_kind(p, type_id) == TY_REF { ref = cc_read(p, f, place, type_id, n.left); type_id = p.types[type_id].element; nn = false; mem = false; }
+     if n.integer == T_ASSIGN || n.integer == T_DOTASSIGN {
+         if cc_result_location(p, type_id) { cc_construct_into(p, f, n.right, type_id, ref); return; }
+         // Built in place, as whole assignment of a resizable is (§4.4), so an
+@@ -4109,11 +4160,11 @@ recursive fn cc_assignment(p: Program&, f: CcBody&, node: i64) {
+             f.abandons.pop();
+             return;
+         }
+-        let value = cc_to(p, f, n.right, type_id, true); cc_store(p, f, ref, value, type_id, node, nn); return;
++        let value = cc_to(p, f, n.right, type_id, true); cc_store(p, f, ref, value, type_id, node, nn, mem); return;
+     }
+-    let old = cc_load(p, f, ref, type_id, nn); var op = n.integer;
++    let old = cc_load(p, f, ref, type_id, nn, false, mem); var op = n.integer;
+     let right = cc_compound_rhs(p, f, n.right, n.integer, type_id, op);
+-    let value = cc_binary_values(p, f, op, old, right, type_id, type_id, node); cc_store(p, f, ref, value, type_id, -1, nn);
++    let value = cc_binary_values(p, f, op, old, right, type_id, type_id, node); cc_store(p, f, ref, value, type_id, -1, nn, mem);
+ }
+ recursive fn cc_zero_receive(p: Program&, f: CcBody&, type_id: i64, target: i64) {
+     let t: const Type& = p.types[type_id];
+@@ -4912,8 +4963,7 @@ recursive fn cc_expr(p: Program&, f: CcBody&, node: i64) -> i64 {
+                     if base.address < 0 { return -1; }
+                     let result = cc_val_start(p, f, ftype);
+                     cc_text(f.out, "((const "); cc_type(f.out, btype); cc_text(f.out, "*)");
+-                    if base.nonnull { cc_text(f.out, "g_ptr("); } else { cc_text(f.out, "g_address("); }
+-                    cc_id(f.out, "g_v", base.address); cc_text(f.out, "))->"); cc_id(f.out, "f", fidx); cc_text(f.out, ";\n");
++                    cc_place_mem(f, base); cc_text(f.out, ")->"); cc_id(f.out, "f", fidx); cc_text(f.out, ";\n");
+                     return result;
+                 }
+             }
+diff --git a/selfhost/codegen_c_storage.goose b/selfhost/codegen_c_storage.goose
+index 204ec10..aa47a92 100644
+--- a/selfhost/codegen_c_storage.goose
++++ b/selfhost/codegen_c_storage.goose
+@@ -1,7 +1,10 @@
+ import model;
+ 
+ // These describe native frames. Image sizes and field offsets remain separate.
+-struct CcPlace { type_id: i64, address: i64, form: i64 = 0, owner_header: i64 = -1, image_base: i64 = -1, image_end: i64 = -1, nonnull: bool = false }
++// `pointer`: the address also exists as a C pointer, `unsigned char *g_m<address>`
++// beside `GRef g_v<address>` (cc_mem_start): an element or a field of one,
++// reached by pointer arithmetic from its array's base.
++struct CcPlace { type_id: i64, address: i64, form: i64 = 0, owner_header: i64 = -1, image_base: i64 = -1, image_end: i64 = -1, nonnull: bool = false, pointer: bool = false }
+ struct CcDestination { type_id: i64, header: i64 }
+ struct CcReceiving { ordinal: i64, destination: i64, symbol: i64 = -1, call: i64 = -1 }
+ struct CcChannels { value: i64, address: i64, run_capability: i64 = -1 }
+diff --git a/tests/test_native_c_codegen.py b/tests/test_native_c_codegen.py
+index d1cde59..502aeed 100644
+--- a/tests/test_native_c_codegen.py
++++ b/tests/test_native_c_codegen.py
+@@ -242,6 +242,96 @@ fn main() {
+             self.assertEqual(run.returncode, 0, run.stderr)
+             self.assertEqual(run.stdout, "0.5 4 5\n")
+ 
++    def test_element_access_keeps_loops_vectorizable(self):
++        source = """
++struct Sample { tag: u8, pad 3, value: i32 }
++
++fn axpy(dst: i32[:], k: i32, src: const i32[:]) {
++    if dst.len != src.len { return; }
++    for i in 0..dst.len { dst[i] += k * src[i]; }
++}
++fn sum_sq(a: const i32[:]) -> i32 {
++    var s: i32 = 0;
++    for x in a { s += x * x; }
++    return s;
++}
++fn to_lower(dst: u8[:], src: const u8[:]) {
++    if dst.len != src.len { return; }
++    for i in 0..src.len {
++        let b = src[i];
++        var d: u8 = 0;
++        if b >= 65 && b <= 90 { d = 32; }
++        dst[i] = b + d;
++    }
++}
++fn bump(xs: i32[>..]&, k: i32) {
++    for i in 0..xs.len { xs[i] += k; }
++}
++fn total(samples: const Sample[:]) -> i32 {
++    var s: i32 = 0;
++    for i in 0..samples.len { s += samples[i].value; }
++    return s;
++}
++fn main() {
++    var a: i32[>..] = [];
++    var b: i32[>..] = [];
++    for i in 0..100 { a.push(i as i32); b.push((i * 7 % 13) as i32); }
++    axpy(a, 3, b);
++    print(sum_sq(a), " ", sum_sq(b));
++    // Overlapping slices: each element reads the one just written.
++    axpy(a[1..], 2, a[..a.len - 1]);
++    print(a[1], " ", a[2], " ", a[99]);
++    var text: u8[>..] = [];
++    text.append("Hello, WORLD: The Quick Brown Fox Jumps Over The Lazy Dog 0123456789");
++    var lower: u8[>..] = [];
++    lower.resize(text.len, 0);
++    to_lower(lower, text);
++    print(lower);
++    bump(a, 5);
++    var samples: Sample[>..] = [];
++    for i in 0..40 { samples.push(Sample { tag: 1, value: a[i] }); }
++    print(total(samples), " ", a[0], " ", a[99]);
++    var grid: i32[4][4] = [[0; 4]; 4];
++    for r in 0..4 { for c in 0..4 { grid[r][c] = (r * 4 + c) as i32; } }
++    var trace: i32 = 0;
++    for r in 0..4 { trace += grid[r][r]; }
++    print(trace);
++}
++"""
++        expected = (
++            "548718 4874\n22 49 -109065345\n"
++            "hello, world: the quick brown fox jumps over the lazy dog 0123456789\n"
++            "1609759268 5 -109065340\n30\n"
++        )
++        c_text = self.emit_c(source, name="vec.c")
++        prog_c = c_text.split("G_FN void g_initialize(void);", 1)[1]
++        # An indexed element is a C pointer off its array's base, and plain
++        # values are loaded and stored through it: no integer address is
++        # converted back to a pointer inside the loop.
++        self.assertRegex(prog_c, r"unsigned char \*g_m\d+=g_ptr\(g_s\d+\.base\)\+\(uint64_t\)g_v\d+\*\(uint64_t\)4;")
++        self.assertRegex(prog_c, r"g_load_at_\d+\(g_m\d+\)")
++        self.assertRegex(prog_c, r"g_store_at_\d+\(g_m\d+,g_v\d+\)")
++        self.assertRegex(prog_c, r"\(\(const g_t\d+\*\)g_m\d+\)->f1")
++        self.assertNotIn(".base+(uintptr_t)(", prog_c)
++        # The per-type copies are builtin copies, not fortified memcpy calls.
++        self.assertRegex(c_text, r"g_store_at_\d+\(unsigned char \*p,g_t\d+ v\)\{g_copy\(p,&v,sizeof v\);\}")
++        self.assertIn("#define g_copy(d,s,n) __builtin_memcpy((d),(s),(n))", c_text)
++
++        for cc in available_compilers():
++            for jobs in (1, 3):
++                run = self.build_and_run(source, cc, jobs=jobs, name="vec")
++                self.assertEqual(run.returncode, 0, run.stderr)
++                self.assertEqual(run.stdout, expected)
++        if shutil.which("clang"):
++            # Clang reports the loops it vectorizes: axpy (behind an overlap
++            # check), sum_sq, to_lower and total at least.
++            res = subprocess.run(
++                ["clang", "-std=gnu11", "-O2", "-c", str(self.work / "vec.c"), "-o", os.devnull, "-Rpass=loop-vectorize"],
++                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
++            )
++            self.assertEqual(res.returncode, 0, res.stderr)
++            self.assertGreaterEqual(res.stderr.count("remark: vectorized loop"), 4, res.stderr)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+-- 
+2.50.1 (Apple Git-155)
+

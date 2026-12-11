@@ -171,6 +171,8 @@ fn validation_index_of(p: Program&, node: i64) {
     if receiver < 0 { return; }
     let argument = p.nodes[receiver].next;
     if argument < 0 { return; }
+    // Three-argument index_of(r, msg) checks membership at run time (upstream 892d6a1).
+    if p.nodes[argument].next >= 0 { return; }
     let array = validation_root(p, receiver); let owner = validation_element_owner(p, argument);
     if array.symbol >= 0 && owner.symbol >= 0 &&
        (array.symbol != owner.symbol || array.path != owner.path) {
@@ -472,6 +474,9 @@ fn validation_function(p: Program&, node: i64) {
         let param: const Node& = p.nodes[parameter];
         validation_value_type(p, param.type_id, param.token);
         validation_root_placement(p, param.type_id, param.token, "parameter");
+        if param.type_id >= 0 && p.types[param.type_id].kind == TY_ARRAY && type_holds_linear(p, p.types[param.type_id].element) {
+            diagnose(p, param.token, "an array of linear-holding elements cannot pass by value; pass it by reference (&)");
+        }
         if external {
             let reason = validation_c_param_reason(p, param.type_id);
             if param.left < 0 { validation_extern_diagnostic(p, node, parameter, "parameter needs a type"); }
@@ -488,6 +493,9 @@ fn validation_function(p: Program&, node: i64) {
         let type_id = p.nodes[result].type_id;
         validation_value_type(p, type_id, p.nodes[result].token);
         validation_root_placement(p, type_id, p.nodes[result].token, "result");
+        if type_id >= 0 && p.types[type_id].kind == TY_ARRAY && type_holds_linear(p, p.types[type_id].element) {
+            diagnose(p, p.nodes[result].token, "an array of linear-holding elements cannot be returned by value");
+        }
         if external {
             let reason = validation_c_value_reason(p, type_id);
             if reason.len > 0 { validation_extern_diagnostic(p, node, -1, reason); }
@@ -548,7 +556,7 @@ fn validation_thread_signature(p: Program&, node: i64) {
         if param.left < 0 || param.type_id < 0 { diagnose(p, param.token, "thread_fn needs fully typed parameters"); }
         else {
             let properties = validation_c_properties(p, param.type_id);
-            if (properties & V_REFERENCE) != 0 { diagnose(p, param.token, "thread_fn parameters must be flat"); }
+            if (properties & V_REFERENCE) != 0 || type_holds_linear(p, param.type_id) { diagnose(p, param.token, "thread_fn parameters must be flat"); }
             if (properties & V_UNKNOWN) != 0 { diagnose(p, param.token, "thread_fn parameters need concrete stored value types"); }
         }
         parameter = param.next;
@@ -609,8 +617,8 @@ fn check_validate_thread_globals(p: Program&) {
                 diagnose(p, global.name_token, message); continue;
             }
             let properties = validation_c_properties(p, global.type_id);
-            if (properties & V_REFERENCE) == 0 { continue; }
-            if (global.flags & S_MUTABLE) == 0 && global.provenance == -2 && (properties & V_RELATIVE) == 0 { continue; }
+            if (properties & V_REFERENCE) == 0 && !type_holds_linear(p, global.type_id) { continue; }
+            if !type_holds_linear(p, global.type_id) && (global.flags & S_MUTABLE) == 0 && global.provenance == -2 && (properties & V_RELATIVE) == 0 { continue; }
             var message: u8[>..] = []; message.append("thread programs may access only flat globals, and let globals whose references lead only to static data: ");
             message.append(token_text(p, global.name_token)); message.append(" holds references");
             if (global.flags & S_MUTABLE) != 0 { message.append(" and is a var"); }
@@ -651,11 +659,13 @@ fn validation_checkfree(p: Program&, function: i64) -> bool {
     return false;
 }
 
-fn check_validate_program(p: Program&) {
+fn check_validate_prepare_types_range(p: Program&, first_type: i64, elem_bad: bool[>..]&, has_optional: bool&, has_index_owners: bool&) {
     let type_count = p.types.len;
-    var elem_bad: bool[>..] = []; elem_bad.resize(type_count, false);
-    for tid in 0..type_count {
+    elem_bad.resize(type_count, false);
+    for tid in first_type..type_count {
         let t: const Type& = p.types[tid];
+        if t.kind == TY_REF && (t.flags & TF_OPTIONAL) != 0 { has_optional = true; }
+        if t.kind == TY_INT && t.index_type >= 0 && t.pool >= 0 { has_index_owners = true; }
         if t.kind == TY_ARRAY || t.kind == TY_SLICE {
             let elem = t.element;
             if root_struct_type(p, elem) || validation_zero_layout(p, elem) || (elem >= 0 && p.types[elem].kind == TY_FN) {
@@ -663,9 +673,14 @@ fn check_validate_program(p: Program&) {
             }
         }
     }
-    let count = p.nodes.len;
-    p.has_checked_checkfree = false;
-    for node in 0..count {
+}
+fn check_validate_prepare_types(p: Program&, elem_bad: bool[>..]&, has_optional: bool&, has_index_owners: bool&) {
+    check_validate_prepare_types_range(p, 0, elem_bad, has_optional, has_index_owners);
+}
+
+fn check_validate_nodes_range(p: Program&, first: i64, end: i64, elem_bad: const bool[:], has_optional: bool, stop_on_diag: bool, has_export: bool&) -> bool {
+    for node in first..end {
+        if stop_on_diag && p.diagnostics.len != 0 { return false; }
         let n: const Node& = p.nodes[node];
         let kind = n.kind;
         let flags = n.flags;
@@ -673,9 +688,11 @@ fn check_validate_program(p: Program&) {
         let tok = n.token;
         if kind == N_FUNCTION || kind == N_FUNCTION_VALUE || kind == N_TYPE_FN {
             if kind == N_FUNCTION && (flags & F_THREAD) != 0 { validation_thread_signature(p, node); }
+            if stop_on_diag && (flags & F_EXTERN) != 0 && n.integer >= 0 && p.tokens[n.integer].text_len == 0 { return false; }
             validation_function(p, node);
             if kind != N_TYPE_FN && (flags & F_CHECKED) != 0 {
                 if (flags & F_CHECKFREE) != 0 { p.has_checked_checkfree = true; }
+                if kind == N_FUNCTION && (flags & F_EXPORT) != 0 { has_export = true; }
             }
         }
         if kind == N_TYPE_ARRAY && tid >= 0 && tid < elem_bad.len && elem_bad[tid] { validation_element_layout(p, tid, tok); }
@@ -684,8 +701,8 @@ fn check_validate_program(p: Program&) {
             diagnose(p, tok, "control-flow branches produce incompatible array types without a slice destination");
         }
         if tid < elem_bad.len && elem_bad[tid] { validation_element_layout(p, tid, tok); }
-        if p.types[tid].kind == TY_FN &&
-           (kind == N_BLOCK || kind == N_IF || kind == N_LOOP || kind == N_MATCH) {
+        if (kind == N_BLOCK || kind == N_IF || kind == N_LOOP || kind == N_MATCH) &&
+           p.types[tid].kind == TY_FN {
             diagnose(p, tok, "a function value must be a function name or block literal");
         }
         if kind == N_INDEX || kind == N_CALL { validation_array_operation(p, node); }
@@ -712,7 +729,7 @@ fn check_validate_program(p: Program&) {
             }
         } else if kind == N_CAST && n.right >= 0 && validation_varint(p, p.nodes[n.right].type_id) {
             diagnose(p, tok, "cannot cast to varint (varints are written at construction only)");
-        } else if kind == N_BINARY {
+        } else if kind == N_BINARY && has_optional {
             var inspect = true;
             if n.integer == T_DOTEQ || n.integer == T_DOTNEQ || n.integer == T_ANDAND || n.integer == T_OROR { inspect = false; }
             if (n.integer == T_EQ || n.integer == T_NEQ) && n.left >= 0 && n.right >= 0 &&
@@ -720,12 +737,12 @@ fn check_validate_program(p: Program&) {
             if inspect && (validation_optional(p, n.left) || validation_optional(p, n.right)) {
                 diagnose(p, tok, "optional reference must be narrowed before a value operation");
             }
-        } else if kind == N_UNARY {
+        } else if kind == N_UNARY && has_optional {
             if (n.integer == T_MUL || n.integer == T_MINUS || n.integer == T_BITNOT ||
                 n.integer == T_INC || n.integer == T_DEC) && validation_optional(p, n.left) {
                 diagnose(p, tok, "optional reference must be narrowed before dereferencing");
             }
-        } else if kind == N_MEMBER || kind == N_INDEX || kind == N_SLICE {
+        } else if has_optional && (kind == N_MEMBER || kind == N_INDEX || kind == N_SLICE) {
             if validation_optional(p, n.left) { diagnose(p, tok, "optional reference must be narrowed before access"); }
         } else if kind == N_BLOCK {
             if n.last >= 0 && (p.nodes[n.last].flags & F_TAIL) != 0 && p.nodes[n.last].kind != N_RETURN {
@@ -750,34 +767,40 @@ fn check_validate_program(p: Program&) {
             validation_array_length(p, node);
         }
     }
-    validation_index_owners(p);
-    var exported: i64[>..] = [];
-    for n, id in p.nodes {
-        if n.kind == N_FUNCTION && (n.flags & (F_CHECKED | F_EXPORT)) == (F_CHECKED | F_EXPORT) {
-            exported.push(id);
-        }
-    }
-    if exported.len > 0 {
+    return !stop_on_diag || p.diagnostics.len == 0;
+}
+
+fn check_validate_post_nodes(p: Program&, has_index_owners: bool, has_export: bool) {
+    if has_index_owners { validation_index_owners(p); }
+    if has_export {
+        var exported: i64[>..] = [];
         for n, id in p.nodes {
-            if n.kind != N_FUNCTION || (n.flags & (F_CHECKED | F_EXTERN)) != (F_CHECKED | F_EXTERN) { continue; }
-            var ext_c = token_text(p, n.token);
-            if n.integer >= 0 && n.integer < p.tokens.len && p.tokens[n.integer].kind == T_STRLIT {
-                let tok = p.tokens[n.integer]; ext_c = p.text[tok.text_start..tok.text_start + tok.text_len];
+            if n.kind == N_FUNCTION && (n.flags & (F_CHECKED | F_EXPORT)) == (F_CHECKED | F_EXPORT) {
+                exported.push(id);
             }
-            for exp_id in exported {
-                let en = p.nodes[exp_id];
-                var exp_c = token_text(p, en.token);
-                if en.integer >= 0 && en.integer < p.tokens.len && p.tokens[en.integer].kind == T_STRLIT {
-                    let tok = p.tokens[en.integer]; exp_c = p.text[tok.text_start..tok.text_start + tok.text_len];
+        }
+        if exported.len > 0 {
+            for n, id in p.nodes {
+                if n.kind != N_FUNCTION || (n.flags & (F_CHECKED | F_EXTERN)) != (F_CHECKED | F_EXTERN) { continue; }
+                var ext_c = token_text(p, n.token);
+                if n.integer >= 0 && n.integer < p.tokens.len && p.tokens[n.integer].kind == T_STRLIT {
+                    let tok = p.tokens[n.integer]; ext_c = p.text[tok.text_start..tok.text_start + tok.text_len];
                 }
-                if same_bytes(ext_c, exp_c) {
-                    var msg: u8[>..] = [];
-                    msg.append("extern fn "); msg.append(token_text(p, n.token));
-                    msg.append(" is the C symbol of export fn "); msg.append(token_text(p, en.token));
-                    msg.append(": call "); msg.append(token_text(p, en.token));
-                    msg.append(" directly; only a C host may call an export (§7.11)");
-                    diagnose(p, n.token, msg);
-                    break;
+                for exp_id in exported {
+                    let en = p.nodes[exp_id];
+                    var exp_c = token_text(p, en.token);
+                    if en.integer >= 0 && en.integer < p.tokens.len && p.tokens[en.integer].kind == T_STRLIT {
+                        let tok = p.tokens[en.integer]; exp_c = p.text[tok.text_start..tok.text_start + tok.text_len];
+                    }
+                    if same_bytes(ext_c, exp_c) {
+                        var msg: u8[>..] = [];
+                        msg.append("extern fn "); msg.append(token_text(p, n.token));
+                        msg.append(" is the C symbol of export fn "); msg.append(token_text(p, en.token));
+                        msg.append(": call "); msg.append(token_text(p, en.token));
+                        msg.append(" directly; only a C host may call an export (§7.11)");
+                        diagnose(p, n.token, msg);
+                        break;
+                    }
                 }
             }
         }
@@ -798,4 +821,15 @@ fn check_validate_program(p: Program&) {
             field = p.nodes[field].next;
         }
     }
+}
+
+fn check_validate_program(p: Program&) {
+    var elem_bad: bool[>..] = [];
+    var has_optional = false;
+    var has_index_owners = false;
+    check_validate_prepare_types(p, elem_bad, has_optional, has_index_owners);
+    p.has_checked_checkfree = false;
+    var has_export = false;
+    check_validate_nodes_range(p, 0, p.nodes.len, elem_bad[..], has_optional, false, has_export);
+    check_validate_post_nodes(p, has_index_owners, has_export);
 }

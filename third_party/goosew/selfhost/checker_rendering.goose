@@ -10,13 +10,7 @@ struct RenderKey {
 fn render_reference(p: Program&, type_id: i64, flags: i64 = 0) -> i64 {
     // Const is shallow: a stored mutable reference keeps its pointee writable.
     if p.types[type_id].kind == TY_REF { return type_id; }
-    var id = type_find(p, TY_REF, type_id, 0, flags, -1);
-    while id >= 0 {
-        let t: const Type& = p.types[id];
-        if t.kind == TY_REF && t.element == type_id && t.flags == flags && t.length_storage < 0 { return id; }
-        id = p.type_links[id].next;
-    }
-    return add_type(p, Type { kind: TY_REF, element: type_id, flags: flags, size: p.pointer_bytes, align: p.pointer_bytes });
+    return intern_type(p, Type { kind: TY_REF, element: type_id, flags: flags, size: p.pointer_bytes, align: p.pointer_bytes });
 }
 fn render_output_type(p: Program&) -> i64 {
     var array = -1;
@@ -75,6 +69,7 @@ fn render_storage_name(p: Program&, symbol: i64, out: u8[>..]&) {
 recursive fn render_type_name(p: Program&, type_id: i64, out: u8[>..]&, depth: i64 = 0, top_const: bool = true) {
     if type_id < 0 || depth > 128 { return; }
     let t = p.types[type_id];
+    if (t.flags & TF_LINEAR) != 0 { out.append("linear "); }
     if top_const && (t.flags & TF_CONST) != 0 { out.append("const "); }
     if t.kind == TY_INT {
         if t.storage == 1 { out.append("varint"); }
@@ -119,6 +114,10 @@ recursive fn render_type_name(p: Program&, type_id: i64, out: u8[>..]&, depth: i
             if t.pool >= 0 && t.pool < p.symbols.len { out.append(" in "); render_storage_name(p, t.pool, out); }
             out.push('>'); if (t.flags & TF_OPTIONAL) != 0 { out.push('?'); }
         } else if (t.flags & TF_OPTIONAL) != 0 { out.push('?'); } else { out.push('&'); }
+    } else if t.kind == TY_GENERIC && t.declaration >= 0 {
+        out.append(token_text(p, p.nodes[t.declaration].token));
+    } else if t.kind == TY_NAME && t.declaration >= 0 {
+        render_type_name(p, t.element, out, depth + 1); out.push('.'); out.append(token_text(p, p.nodes[t.declaration].token));
     }
 }
 fn render_label(p: Program&, body: i64, out: i64, type_id: i64, token: i64) {
@@ -244,7 +243,7 @@ recursive fn render_function(p: Program&, cache: RenderKey[>..]&, hooks: const i
         render_text(p, body, out, " { ", token); field = t.first; var separator = false;
         while field >= 0 {
             let f = p.nodes[field];
-            if (f.flags & F_PAD) == 0 {
+            if (f.flags & (F_PAD | F_HIDDEN)) == 0 {
                 if separator { render_text(p, body, out, ", ", token); } separator = true;
                 let child = render_function(p, cache, hooks, f.type_id, render_reference(p, f.type_id, const_flags), true);
                 render_call(p, body, p.nodes[child].token, out, operation_member(p, value, f.token));
