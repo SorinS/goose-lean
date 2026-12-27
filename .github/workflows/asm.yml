@@ -1,0 +1,47 @@
+# asm/: the assembly proofs (Kraken, the vendored X86WP, GooseAsm) and the
+# proved files linked into a Goose program.
+name: asm
+
+on:
+  push:
+    paths: ["asm/**", ".github/workflows/asm.yml"]
+  pull_request:
+    paths: ["asm/**", ".github/workflows/asm.yml"]
+
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: asm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake build
+      - name: No sorry in the theorems
+        run: |
+          printf 'import GooseAsm.Add3\n#print axioms GooseAsm.Add3.add3_meets_code\n#print axioms GooseAsm.Add3.code_is_file\n' > Axioms.lean
+          lake env lean Axioms.lean | tee axioms.txt
+          ! grep -q sorryAx axioms.txt
+
+  link:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: asm/link
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install goose v2026.6
+        run: |
+          base=https://github.com/aardappel/goose/releases/download/v2026.6
+          curl -fsSLO "$base/goose-v2026.6-linux-x64.tar.gz"
+          curl -fsSLO "$base/SHA256SUMS"
+          grep " goose-v2026.6-linux-x64.tar.gz$" SHA256SUMS | shasum -a 256 -c -
+          tar -xzf goose-v2026.6-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/goose-v2026.6-linux-x64" >> "$GITHUB_PATH"
+      - name: The proved add3.s against Goose's a + 3
+        run: goose build -o t main.goose && ./t
