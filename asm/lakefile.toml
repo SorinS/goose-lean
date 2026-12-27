@@ -48,7 +48,7 @@ leanOptions = { weak.Elab.async = false }
 
 [[lean_lib]]
 name = "GooseAsm"
-globs = ["GooseAsm.+"]
+globs = ["GooseAsm.*"]
 needs = ["asmText"]
 leanOptions = { weak.Elab.async = false }
 

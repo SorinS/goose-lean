@@ -2,25 +2,45 @@
 
 Assembly proofs for goose-goose's code: Kraken's x86-64 semantics, Doppio's
 program logic X86WP (vendored in `third_party/doppio`, see VENDORED.md), and
-routines proved against contracts. Its own Lake project (Lean 4.37.0),
+routines proved against contracts. Its own Lake project (Lean 4.37.1),
 separate from goose-lean's metatheory, which keeps its no-dependency rule.
+hiss's Lean library (0.7.0) is a dependency: the specifications are hiss's
+translations of the Goose sources.
 
 ```bash
-lake build              # Kraken, X86WP, AsmRead, and the proofs in GooseAsm/
+lake build              # Kraken, X86WP, AsmRead, hiss, and the proofs in GooseAsm/
 ```
 
-- `text/`: the assembly the proofs are about. `MANIFEST` pins each file by
-  SHA-256, and `allowed-instructions.tsv` lists the instruction forms (rows
-  from Doppio's list) a file may use.
-- `GooseAsm/Add3.lean`: `add3(a) = a + 3`, the first routine through the
-  pipeline. `asm_text` reads `text/add3.s` when the module builds, and the
-  proof steps through that file's own program (`text.fn.add3`), so there is
-  no second copy of the code. `add3_meets_code` proves it meets its contract
-  (SysV: no memory, `rax = a + 3`, callee-saved registers kept), resting only
-  on Lean's standard axioms.
+- `text/`: the assembly the proofs are about. Each `MANIFEST` pins its files
+  by SHA-256, and `allowed-instructions.tsv` is Doppio's list of instruction
+  forms (519cff1, unchanged): a file may use only the forms marked `allowed`.
+- `GooseAsm/Add3.lean`: `add3(a) = a + 3`, hand-written, the first routine
+  through the pipeline. `asm_text` reads `text/add3.s` when the module
+  builds, and the proof steps through that file's own program
+  (`text.fn.add3`), so there is no second copy of the code.
+  `add3_meets_code` proves it meets its contract (SysV: no memory,
+  `rax = a + 3`, callee-saved registers kept).
+- `GooseAsm/QrStep.lean`: the first routine goose-goose emitted. One Goose
+  source, `text/qr_step/qr_step.goose` (a step of ChaCha20's quarter round on
+  `u32`), read by two tools: goose-goose's assembly backend compiled it to
+  `text/qr_step/qr_step.s`, and hiss translated it to
+  `GooseAsm/Spec/QrStep.lean`. `qr_step_meets_code` proves the emitted code
+  returns hiss's `qr_step` in `rax`, assuming only the low halves of the
+  argument registers, as SysV allows.
 - `link/`: a Goose program linking the proved files themselves (the package
-  `proved`'s sidecar names `../../text/add3.s`) and checking them against
-  Goose references: `goose build -o t link/main.goose` on Linux x86-64.
+  `proved`'s sidecar names `../../text/add3.s` and
+  `../../text/qr_step/qr_step.s`) and checking them against Goose's own
+  code on a million random inputs each: `goose build -o t main.goose` in
+  `link/`, on Linux x86-64.
+
+Every theorem rests on Lean's standard axioms alone (propext,
+Classical.choice, Quot.sound); CI checks that.
+
+`text/regen.sh path/to/goose-goose path/to/hiss` regenerates each
+`text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
+beside it and lists what changed. `text/qr_step` is goose-goose b1 8028f7b's
+output (`-o out.c -s dir qr_step.goose`, which names the file
+`gg_function_1.s`) and hiss 0.7.0's.
 
 Kraken is pinned at Doppio's commit, f354d1e3, where X86WP builds. Kraken's
 current main has a byte-based memory model that X86WP must be ported to.

@@ -22,11 +22,13 @@ jobs:
           sh elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
-      - name: No sorry in the theorems
+      - name: The theorems rest on Lean's standard axioms alone
         run: |
-          printf 'import GooseAsm.Add3\n#print axioms GooseAsm.Add3.add3_meets_code\n' > Axioms.lean
+          printf 'import GooseAsm\n#print axioms GooseAsm.Add3.add3_meets_code\n#print axioms GooseAsm.QrStep.qr_step_meets_code\n' > Axioms.lean
           lake env lean Axioms.lean | tee axioms.txt
-          ! grep -q sorryAx axioms.txt
+          # propext, Classical.choice and Quot.sound at most: no sorryAx, no
+          # Lean.ofReduceBool (native_decide, bv_decide), nothing else.
+          test "$(grep -c -E 'depends on axioms: \[((propext|Classical\.choice|Quot\.sound)(, )?)+\]$|does not depend on any axioms' axioms.txt)" = 2
 
   link:
     runs-on: ubuntu-latest
@@ -43,5 +45,5 @@ jobs:
           grep " goose-v2026.6-linux-x64.tar.gz$" SHA256SUMS | shasum -a 256 -c -
           tar -xzf goose-v2026.6-linux-x64.tar.gz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/goose-v2026.6-linux-x64" >> "$GITHUB_PATH"
-      - name: The proved add3.s against Goose's a + 3
+      - name: The proved add3.s and qr_step.s against Goose's own code
         run: goose build -o t main.goose && ./t

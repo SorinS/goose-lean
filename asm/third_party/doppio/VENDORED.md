@@ -8,6 +8,8 @@ at commit 519cff12133ef034313107a7b46c8822be52f905, under its licence (LICENSE, 
 - AsmRead.lean, AsmRead/: reading pinned assembly text through Kraken's parser.
 - ConLecheStatement/Heap.lean, ConLecheStatement/KrakenWP/{Host,Infix}.lean:
   the three statement modules X86WP imports.
+- ../../text/allowed-instructions.tsv: tools/asmread/allowed-instructions.tsv,
+  the instruction forms AsmRead accepts (SHA-256 cf9263a9...cceea).
 
 Doppio builds them against Kraken f354d1e3, and so does goose-lean's asm/.
 Kraken's later byte-based memory model (Mem.loadBytes, BitVec.ofBytes) breaks
