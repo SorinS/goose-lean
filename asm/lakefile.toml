@@ -1,0 +1,50 @@
+# goose-lean's assembly proofs: Kraken's semantics, Doppio's program logic
+# (vendored in third_party/doppio), and goose-goose's code proved against them.
+name = "GooseAsm"
+version = "0.1.0"
+defaultTargets = ["GooseAsm"]
+# Kraken's files are modules and most of ours are not; this silences Lake's
+# warning about that on every file.
+allowNonModules = true
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+# Doppio's Kraken commit, where its X86WP builds. Kraken has since moved its
+# memory model to bytes (Mem.loadBytes, BitVec.ofBytes); porting X86WP to
+# that is follow-up work.
+[[require]]
+name = "Kraken"
+git = "https://github.com/AeneasVerif/kraken"
+rev = "f354d1e3462ad3c6d4c8a66fa336ea7d6ed831e0"
+
+# Doppio's libraries, compiled with Elab.async off, as Doppio compiles them.
+[[lean_lib]]
+name = "AsmRead"
+srcDir = "third_party/doppio"
+globs = ["AsmRead.*"]
+leanOptions = { weak.Elab.async = false }
+
+[[lean_lib]]
+name = "X86WP"
+srcDir = "third_party/doppio"
+globs = ["X86WP.*"]
+leanOptions = { weak.Elab.async = false }
+
+[[lean_lib]]
+name = "ConLecheStatement"
+srcDir = "third_party/doppio"
+globs = ["ConLecheStatement.Heap", "ConLecheStatement.KrakenWP.+"]
+leanOptions = { weak.Elab.async = false }
+
+[[lean_lib]]
+name = "GooseAsm"
+globs = ["GooseAsm.+"]
+needs = ["asmText"]
+leanOptions = { weak.Elab.async = false }
+
+# The assembly the proofs read with asm_text, so that editing it rebuilds them.
+[[input_dir]]
+name = "asmText"
+path = "text"

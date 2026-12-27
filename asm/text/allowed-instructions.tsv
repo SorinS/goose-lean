@@ -1,0 +1,3 @@
+mnemonic	operands	state	semantics	rule	test	notes	feature
+leaq	m64,r64	allowed	Kraken f354d1e3 Operation.lea	-	-	-	-
+retq	-	allowed	Kraken f354d1e3 Operation.ret	-	-	-	-
