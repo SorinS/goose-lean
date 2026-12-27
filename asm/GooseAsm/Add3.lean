@@ -23,15 +23,8 @@ namespace GooseAsm.Add3
 -- the bytes that get assembled and linked.
 asm_text text from "../text/MANIFEST" sha256 "5cedf058d6fd0f3b750c783a91d925f7bf54ad3a444ae2d9c1dfaf953ce6b88b" allowed "../text/allowed-instructions.tsv"
 
-/-- The code the proof steps through: the same instructions, pinned in this file. -/
-def code : Program := ⸨prog|
-add3:
-  leaq 3(%rdi), %rax
-  retq⸩
-
-/-- The pinned code is the file: so `add3_meets_code` is about the bytes of
-`text/add3.s` that get assembled and linked. -/
-theorem code_is_file : code = text.code := by rfl
+/-- The code the proof steps through: the file itself, as AsmRead declared it. -/
+abbrev code : Program := text.fn.add3
 
 /-- The ghost value of a call: its argument. -/
 structure Args where

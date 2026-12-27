@@ -13,11 +13,11 @@ lake build              # Kraken, X86WP, AsmRead, and the proofs in GooseAsm/
   SHA-256, and `allowed-instructions.tsv` lists the instruction forms (rows
   from Doppio's list) a file may use.
 - `GooseAsm/Add3.lean`: `add3(a) = a + 3`, the first routine through the
-  pipeline. `asm_text` reads `text/add3.s` when the module builds,
-  `code_is_file` proves the pinned code equal to it, and `add3_meets_code`
-  proves it meets its contract (SysV: no memory, `rax = a + 3`, callee-saved
-  registers kept). Both depend only on Lean's standard axioms.
-
+  pipeline. `asm_text` reads `text/add3.s` when the module builds, and the
+  proof steps through that file's own program (`text.fn.add3`), so there is
+  no second copy of the code. `add3_meets_code` proves it meets its contract
+  (SysV: no memory, `rax = a + 3`, callee-saved registers kept), resting only
+  on Lean's standard axioms.
 - `link/`: a Goose program linking the proved files themselves (the package
   `proved`'s sidecar names `../../text/add3.s`) and checking them against
   Goose references: `goose build -o t link/main.goose` on Linux x86-64.
