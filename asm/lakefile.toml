@@ -19,6 +19,14 @@ name = "Kraken"
 git = "https://github.com/AeneasVerif/kraken"
 rev = "f354d1e3462ad3c6d4c8a66fa336ea7d6ed831e0"
 
+# hiss's Lean library: the Goose prelude its translations use, which the
+# specifications of goose-goose's emitted functions are written in.
+[[require]]
+name = "hiss"
+git = "https://github.com/Lemon4ksan/hiss"
+rev = "70234bfb2183a27573738d1ced186a9a13f6a47f"
+subDir = "lean"
+
 # Doppio's libraries, compiled with Elab.async off, as Doppio compiles them.
 [[lean_lib]]
 name = "AsmRead"
