@@ -18,5 +18,9 @@ lake build              # Kraken, X86WP, AsmRead, and the proofs in GooseAsm/
   proves it meets its contract (SysV: no memory, `rax = a + 3`, callee-saved
   registers kept). Both depend only on Lean's standard axioms.
 
+- `link/`: a Goose program linking the proved files themselves (the package
+  `proved`'s sidecar names `../../text/add3.s`) and checking them against
+  Goose references: `goose build -o t link/main.goose` on Linux x86-64.
+
 Kraken is pinned at Doppio's commit, f354d1e3, where X86WP builds. Kraken's
 current main has a byte-based memory model that X86WP must be ported to.

@@ -1,0 +1,5 @@
+// The proved assembly itself, not a copy: text/add3.s, as text/MANIFEST pins
+// it. x86-64 SysV only. The file has no .note.GNU-stack (AsmRead takes no
+// such section), so the assembler is told the stack is not executable.
+c_sources_linux = ["../../text/add3.s"];
+c_flags_cc_linux = ["-Wa,--noexecstack"];
