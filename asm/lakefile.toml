@@ -20,11 +20,13 @@ git = "https://github.com/AeneasVerif/kraken"
 rev = "f354d1e3462ad3c6d4c8a66fa336ea7d6ed831e0"
 
 # hiss's Lean library: the Goose prelude its translations use, which the
-# specifications of goose-goose's emitted functions are written in.
+# specifications of goose-goose's emitted functions are written in. From the
+# dev branch of our fork (0.7.0 with our unmerged fixes, 0.7.0+dev), which
+# only moves forward, so its commits stay fetchable.
 [[require]]
 name = "hiss"
-git = "https://github.com/Lemon4ksan/hiss"
-rev = "70234bfb2183a27573738d1ced186a9a13f6a47f"
+git = "https://github.com/SorinS/hiss"
+rev = "8d3a7cc048939f858696c18ec174afb8c6ed4b16"
 subDir = "lean"
 
 # Doppio's libraries, compiled with Elab.async off, as Doppio compiles them.

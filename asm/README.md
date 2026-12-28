@@ -4,8 +4,9 @@ Assembly proofs for goose-goose's code: Kraken's x86-64 semantics, Doppio's
 program logic X86WP (vendored in `third_party/doppio`, see VENDORED.md), and
 routines proved against contracts. Its own Lake project (Lean 4.37.1),
 separate from goose-lean's metatheory, which keeps its no-dependency rule.
-hiss's Lean library (0.7.0) is a dependency: the specifications are hiss's
-translations of the Goose sources.
+hiss's Lean library is a dependency, from the dev branch of our fork
+(github.com/SorinS/hiss, 0.7.0 with our unmerged fixes, `0.7.0+dev`): the
+specifications are that hiss's translations of the Goose sources.
 
 ```bash
 lake build              # Kraken, X86WP, AsmRead, hiss, and the proofs in GooseAsm/
@@ -49,7 +50,7 @@ exits 0 for a name it doesn't know. CI runs it after `lake build`.
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it and lists what changed. `text/qr_step` is goose-goose b1 8028f7b's
 output (`-o out.c -s dir qr_step.goose`, which names the file
-`gg_function_1.s`) and hiss 0.7.0's.
+`gg_function_1.s`) and hiss 0.7.0+dev's (the fork's dev, 8d3a7cc).
 
 Kraken is pinned at Doppio's commit, f354d1e3, where X86WP builds. Kraken's
 current main has a byte-based memory model that X86WP must be ported to.
