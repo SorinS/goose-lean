@@ -29,6 +29,8 @@ jobs:
           # propext, Classical.choice and Quot.sound at most: no sorryAx, no
           # Lean.ofReduceBool (native_decide, bv_decide), nothing else.
           test "$(grep -c -E 'depends on axioms: \[((propext|Classical\.choice|Quot\.sound)(, )?)+\]$|does not depend on any axioms' axioms.txt)" = 2
+      - name: Re-checked by con-leche and con-ron, independently of Lean's kernel
+        run: ./recheck.sh
 
   link:
     runs-on: ubuntu-latest

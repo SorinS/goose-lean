@@ -36,6 +36,11 @@ lake build              # Kraken, X86WP, AsmRead, hiss, and the proofs in GooseA
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
+`./recheck.sh` re-checks both theorems, with everything they depend on
+(8,358 declarations), in con-leche and con-ron: two checkers independent of
+Lean's own kernel that ship with the toolchain, con-leche with a Lean proof
+that it never accepts a proof of False. CI runs it after `lake build`.
+
 `text/regen.sh path/to/goose-goose path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it and lists what changed. `text/qr_step` is goose-goose b1 8028f7b's
