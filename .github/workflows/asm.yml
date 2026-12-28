@@ -1,4 +1,4 @@
-# asm/: the assembly proofs (Kraken, the vendored X86WP, GooseAsm) and the
+# asm/: the assembly proofs (Graken: Kraken and X86WP; GooseAsm) and the
 # proved files linked into a Goose program.
 name: asm
 
