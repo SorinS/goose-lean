@@ -37,9 +37,13 @@ Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
 `./recheck.sh` re-checks both theorems, with everything they depend on
-(8,358 declarations), in con-leche and con-ron: two checkers independent of
-Lean's own kernel that ship with the toolchain, con-leche with a Lean proof
-that it never accepts a proof of False. CI runs it after `lake build`.
+(8,358 declarations), in checkers independent of Lean's own kernel:
+con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
+proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
+whose own machine code is proved: its binary is fetched at a pinned commit
+and refused unless its SHA-256 is the one theorem `Doppio.sound` names. The
+script also checks that the export holds both theorems, since `leanexport`
+exits 0 for a name it doesn't know. CI runs it after `lake build`.
 
 `text/regen.sh path/to/goose-goose path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`

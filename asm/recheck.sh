@@ -1,10 +1,16 @@
 #!/bin/sh
-# Re-checks the assembly theorems, with everything they depend on, in two
-# checkers independent of Lean's own kernel that ship with the toolchain:
-# con-leche (written in Lean, with a Lean proof that it never accepts a proof
-# of False) and con-ron (in Rust). lean4export writes the theorems' closure;
-# both read it in their --verified mode, which accepts only Lean's three
-# standard axioms. Run after lake build.
+# Re-checks the assembly theorems, with everything they depend on, in checkers
+# independent of Lean's own kernel. lean4export writes the theorems' closure,
+# and each checker must accept it:
+#
+# - con-leche (written in Lean, with a Lean proof that it never accepts a
+#   proof of False) and con-ron (in Rust), which ship with the toolchain, in
+#   their --verified mode, which accepts only Lean's three standard axioms;
+# - Doppio, on x86-64 Linux only: a checker whose own machine code is proved
+#   (theorem Doppio.sound names the SHA-256 of its binary), fetched at a
+#   pinned commit and refused unless its SHA-256 is that one.
+#
+# Run after lake build.
 #
 #   ./recheck.sh [export.ndjson]
 set -e
@@ -14,5 +20,27 @@ bin=$(lake env lean --print-prefix)/bin
 lake env "$bin/leanexport" GooseAsm -- \
     GooseAsm.Add3.add3_meets_code \
     GooseAsm.QrStep.qr_step_meets_code > "$out"
+# leanexport exits 0 even for a name it does not know, writing an export
+# without it, which every checker accepts: the theorems must be in it.
+for name in add3_meets_code qr_step_meets_code; do
+    grep -q "\"$name\"" "$out" || { echo "recheck.sh: $name is not in $out" >&2; exit 1; }
+done
 "$bin/con-leche" "$out"
 "$bin/con-ron" "$out"
+
+commit=519cff12133ef034313107a7b46c8822be52f905
+digest=ad803a392c206e5ace44983dac0fac5e2b6b59371b280e47b41e69c58fa17bfa
+if [ "$(uname -sm)" != "Linux x86_64" ]; then
+    echo "doppio: runs on x86-64 Linux only; not run here"
+    exit 0
+fi
+doppio=.lake/doppio-$commit
+if [ ! -x "$doppio" ]; then
+    curl -fsSL -o "$doppio.part" \
+        "https://raw.githubusercontent.com/leanprover/doppio/$commit/checker/bin/doppio"
+    have=$(sha256sum "$doppio.part" | cut -c1-64)
+    [ "$have" = "$digest" ] || { echo "doppio: SHA-256 $have, not $digest" >&2; rm -f "$doppio.part"; exit 1; }
+    chmod +x "$doppio.part" && mv "$doppio.part" "$doppio"
+fi
+"$doppio" "$out"
+echo "doppio: accepted"
