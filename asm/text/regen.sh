@@ -10,7 +10,7 @@
 #
 # goose-goose is a stage-1 compiler built from goose-goose.git with make.
 # text/qr_step comes from goose-goose b1 8028f7b and hiss 0.7.0+dev (our
-# fork's dev branch, 8d3a7cc, ~/Dev/Goose/hiss-dev.git/bin/hiss).
+# fork's dev branch, ce5a3c7, ~/Dev/Goose/hiss-dev.git/bin/hiss).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose path/to/hiss"
 gg=$(cd "$(dirname "${1:?$usage}")" && pwd)/$(basename "$1")

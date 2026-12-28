@@ -50,7 +50,7 @@ exits 0 for a name it doesn't know. CI runs it after `lake build`.
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it and lists what changed. `text/qr_step` is goose-goose b1 8028f7b's
 output (`-o out.c -s dir qr_step.goose`, which names the file
-`gg_function_1.s`) and hiss 0.7.0+dev's (the fork's dev, 8d3a7cc).
+`gg_function_1.s`) and hiss 0.7.0+dev's (the fork's dev, ce5a3c7).
 
 Kraken is pinned at Doppio's commit, f354d1e3, where X86WP builds. Kraken's
 current main has a byte-based memory model that X86WP must be ported to.

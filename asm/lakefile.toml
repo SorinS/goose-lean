@@ -26,7 +26,7 @@ rev = "f354d1e3462ad3c6d4c8a66fa336ea7d6ed831e0"
 [[require]]
 name = "hiss"
 git = "https://github.com/SorinS/hiss"
-rev = "8d3a7cc048939f858696c18ec174afb8c6ed4b16"
+rev = "ce5a3c7b2698b1a4982603d67143a0e046cebf69"
 subDir = "lean"
 
 # Doppio's libraries, compiled with Elab.async off, as Doppio compiles them.
