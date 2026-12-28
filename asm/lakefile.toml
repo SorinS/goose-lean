@@ -12,13 +12,14 @@ autoImplicit = false
 relaxedAutoImplicit = false
 
 # Graken: our fork of Kraken (at f354d1e3, where X86WP builds) with Doppio's
-# X86WP, AsmRead and statement modules (519cff1), copied with attribution.
-# Its module names are Kraken's and Doppio's, so the imports here are
+# X86WP, AsmRead and statement modules (519cff1), copied with attribution,
+# and its own NASM reader (asm_text_nasm) and vector and crypto instructions
+# (S1). Its module names are Kraken's and Doppio's, so the imports here are
 # unchanged.
 [[require]]
 name = "graken"
 git = "https://github.com/SorinS/goose-graken"
-rev = "ee3f64780d36feaae73afe0191538fc413043094"
+rev = "cec3999ef96c9dbd642ae37f3623121018c326d9"
 
 # hiss's Lean library: the Goose prelude its translations use, which the
 # specifications of goose-goose's emitted functions are written in. From the
