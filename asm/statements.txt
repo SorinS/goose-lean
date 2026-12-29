@@ -1,0 +1,368 @@
+# What goose-lean's assembly theorems claim, as Lean elaborates them: every *_meets_code
+# theorem of GooseAsm with its type, its contract, its code and its specification, and the
+# convention they are stated in. Written by ./statements.sh (Statements.lean) after lake build;
+# CI fails when it differs from the theorems. A change here is a change of what is proved:
+# review it, and commit it with the change that made it.
+
+toolchain: leanprover/lean4:v4.37.1
+graken: https://github.com/SorinS/goose-graken @ 97fb50439d3ece751e6fb0af038da6dfb474ffa5
+hiss: https://github.com/SorinS/hiss @ ce5a3c7b2698b1a4982603d67143a0e046cebf69 (lean)
+
+theorems: 5
+  GooseAsm.AbsdiffU32.absdiff_u32_meets_code
+  GooseAsm.Add3.add3_meets_code
+  GooseAsm.ClampI16.clamp_i16_meets_code
+  GooseAsm.QrStep.qr_step_meets_code
+  GooseAsm.WellKnownPort.well_known_port_meets_code
+
+== The convention: X86WP's Contract.Meets and the System V conditions it is made of
+
+class Kraken.X64.Host : Type
+  prog : Kraken.X64.Program
+  layout : Kraken.WellFormedLayout Kraken.X64.Host.prog
+
+class X86WP.XHost : Type
+  toHost : Kraken.X64.Host
+  rd : Nat → Prop
+  wr : Nat → Prop
+  ex : Std.Rco Int64 → Prop
+  wr_rd : ∀ (x : Nat), X86WP.XHost.wr x → X86WP.XHost.rd x
+
+def X86WP.XInfixAt : [X86WP.XHost] → Kraken.X64.Program → Nat → Prop :=
+  fun [X86WP.XHost] (p : Kraken.X64.Program) (k : Nat) =>
+    List.IsInfixAt p Kraken.X64.Host.prog k ∧ X86WP.XFrag p k
+
+def X86WP.XFrag : [X86WP.XHost] → Kraken.X64.Program → Nat → Prop :=
+  fun [X86WP.XHost] (p : Kraken.X64.Program) (k : Nat) =>
+    ∀ (j : Nat) (i : Kraken.X64.Instr),
+      p[j]? = Option.some (Kraken.Directive.instr i) →
+        X86WP.XHost.ex (Kraken.X64.Host.addrOf (k + j)...Kraken.X64.Host.addrOf (k + j + 1))
+
+structure X86WP.Mech.Contract (α : Type) : Type
+  pre : α → Kraken.X64.MachineData → X86WP.Heap.SepProp
+  args : α → Kraken.X64.MachineData → Prop :=
+      fun (x : α) (x_1 : Kraken.X64.MachineData) => True
+  post : α → Kraken.X64.MachineData → Kraken.X64.MachineData → X86WP.Heap.SepProp
+  res : α → Kraken.X64.MachineData → Kraken.X64.MachineData → Prop :=
+      fun (x : α) (x_1 x_2 : Kraken.X64.MachineData) => True
+  ends : α → Kraken.X64.MachineData → Int64 → Kraken.X64.MachineData → Prop :=
+      fun (x : α) (x_1 : Kraken.X64.MachineData) (x_2 : Int64) (x_3 : Kraken.X64.MachineData) => False
+  acc : α → Kraken.X64.MachineData → Prop :=
+      fun (x : α) (x_1 : Kraken.X64.MachineData) => True
+
+def X86WP.Mech.Contract.Meets : {α : Type} → [X86WP.XHost] → X86WP.Mech.Contract α → Nat → Int64 → Prop :=
+  fun {α : Type} [X86WP.XHost] (c : X86WP.Mech.Contract α) (d : Nat) (entry : Int64) =>
+    ∀ (x : α) (R : X86WP.Heap.SepProp) (ra : Int64) (t : Kraken.X64.MachineData),
+      Kraken.X64.SysV.Call d
+          (X86WP.Heap.SepProp.Satisfies (c.pre x (Kraken.X64.MachineData.noMem t) ∗ R)) ra t →
+        c.args x (Kraken.X64.MachineData.noMem t) →
+          c.acc x (Kraken.X64.MachineData.noMem t) →
+            X86WP.Mech.StackOK d t →
+              Eventually (X86WP.step1C Kraken.X64.Host.exe)
+                (X86WP.Mech.Contract.Outcome c d x R ra t) { data := t, pc := entry }
+
+def X86WP.Mech.Contract.Outcome : {α : Type} →
+      X86WP.Mech.Contract α →
+        Nat →
+          α → X86WP.Heap.SepProp → Int64 → Kraken.X64.MachineData → Kraken.X64.MachineState → Prop :=
+  fun {α : Type} (c : X86WP.Mech.Contract α) (d : Nat) (x : α) (R : X86WP.Heap.SepProp) (ra : Int64)
+      (t : Kraken.X64.MachineData) (st : Kraken.X64.MachineState) =>
+    st.pc = ra ∧
+        Kraken.X64.SysV.Ret d
+            (X86WP.Heap.SepProp.Satisfies
+              (c.post x (Kraken.X64.MachineData.noMem t) (Kraken.X64.MachineData.noMem st.data) ∗
+                R))
+            ra t st.data ∧
+          X86WP.Mech.Kept t st.data ∧
+            c.res x (Kraken.X64.MachineData.noMem t) (Kraken.X64.MachineData.noMem st.data) ∨
+      c.ends x (Kraken.X64.MachineData.noMem t) st.pc (Kraken.X64.MachineData.noMem st.data) ∧
+        st.data.dmem ⊨ X86WP.Heap.SepProp.anyHeap ∗ R
+
+def Kraken.X64.MachineData.noMem : Kraken.X64.MachineData → Kraken.X64.MachineData :=
+  fun (t : Kraken.X64.MachineData) =>
+    { regs := t.regs, zmms := t.zmms, status := t.status, df := t.df }
+
+def X86WP.Mech.Kept : Kraken.X64.MachineData → Kraken.X64.MachineData → Prop :=
+  fun (_t _s : Kraken.X64.MachineData) =>
+    X86WP.Mech.keptC 0 = 0 ∧
+      X86WP.Mech.keptC 1 = 0 ∧ X86WP.Mech.keptC 2 = 0 ∧ X86WP.Mech.keptC 3 = 0
+
+def X86WP.Mech.keptC : Nat → Nat :=
+  fun (x : Nat) => 0
+
+def X86WP.Mech.StackOK : [X86WP.XHost] → Nat → Kraken.X64.MachineData → Prop :=
+  fun [X86WP.XHost] (d : Nat) (t : Kraken.X64.MachineData) => X86WP.Mech.StackAt d t.regs.rsp.toBitVec
+
+def X86WP.Mech.StackAt : [X86WP.XHost] → Nat → BitVec 64 → Prop :=
+  fun [X86WP.XHost] (d : Nat) (r : BitVec 64) =>
+    X86WP.RdOK (r - BitVec.ofNat 64 d) (d + 8) ∧ X86WP.WrOK (r - BitVec.ofNat 64 d) (d + 8)
+
+def X86WP.RdOK : [X86WP.XHost] → BitVec 64 → Nat → Prop :=
+  fun [X86WP.XHost] (a : BitVec 64) (n : Nat) =>
+    ∀ (j : Nat), j < n → X86WP.XHost.rd ((BitVec.toNat a + j) % 2 ^ 64)
+
+def X86WP.WrOK : [X86WP.XHost] → BitVec 64 → Nat → Prop :=
+  fun [X86WP.XHost] (a : BitVec 64) (n : Nat) =>
+    ∀ (j : Nat), j < n → X86WP.XHost.wr ((BitVec.toNat a + j) % 2 ^ 64)
+
+def Kraken.X64.SysV.Call : Nat → (Mem 64 → Prop) → Int64 → Kraken.X64.MachineData → Prop :=
+  fun (d : Nat) (R : Mem 64 → Prop) (ra : Int64) (t : Kraken.X64.MachineData) =>
+    Kraken.X64.Stack.EntryAligned t ∧
+      t.df = Bool.false ∧
+        (Kraken.X64.Stack.RetCell ra t.regs.rsp.toBitVec ⋆
+            (Kraken.Stack.Reserve d t.regs.rsp.toBitVec ⋆ R))
+          t.dmem
+
+def Kraken.X64.SysV.Ret : Nat → (Mem 64 → Prop) → Int64 → Kraken.X64.MachineData → Kraken.X64.MachineData → Prop :=
+  fun (d : Nat) (R : Mem 64 → Prop) (_ra : Int64) (t s : Kraken.X64.MachineData) =>
+    s.regs.rsp.toBitVec = t.regs.rsp.toBitVec + 8 ∧
+      s.df = Bool.false ∧
+        Kraken.X64.SysV.SavedRegs t s ∧
+          (Kraken.Stack.Owned 8 t.regs.rsp.toBitVec ⋆
+              (Kraken.Stack.Reserve d t.regs.rsp.toBitVec ⋆ R))
+            s.dmem
+
+def Kraken.X64.SysV.SavedRegs : Kraken.X64.MachineData → Kraken.X64.MachineData → Prop :=
+  fun (t s : Kraken.X64.MachineData) =>
+    s.regs.rbx = t.regs.rbx ∧
+      s.regs.rbp = t.regs.rbp ∧
+        s.regs.r12 = t.regs.r12 ∧
+          s.regs.r13 = t.regs.r13 ∧ s.regs.r14 = t.regs.r14 ∧ s.regs.r15 = t.regs.r15
+
+def Kraken.X64.Stack.EntryAligned : Kraken.X64.MachineData → Prop :=
+  fun (t : Kraken.X64.MachineData) => BitVec.toNat t.regs.rsp.toBitVec % 16 = 8
+
+def Kraken.X64.Stack.RetCell : Int64 → BitVec 64 → Mem 64 → Prop :=
+  fun (ra : Int64) (a : BitVec 64) =>
+    Eq (List.At (Int.toBytes 8 (BitVec.toInt (Int64.toBitVec ra))) a)
+
+def Kraken.Stack.Reserve : Nat → BitVec 64 → Mem 64 → Prop :=
+  fun (d : Nat) (r : BitVec 64) => Kraken.Stack.Owned d (r - BitVec.ofNat 64 d)
+
+def Kraken.Stack.Owned : Nat → BitVec 64 → Mem 64 → Prop :=
+  fun (n : Nat) (a : BitVec 64) (m : Mem 64) =>
+    ∃ (bs : List UInt8), List.length bs = n ∧ List.At bs a = m
+
+== theorem GooseAsm.AbsdiffU32.absdiff_u32_meets_code
+
+  module: GooseAsm.AbsdiffU32 (GooseAsm/AbsdiffU32.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.AbsdiffU32.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.AbsdiffU32.absC 0 (Kraken.Labels.label! "gg_function_1")
+  code: GooseAsm.AbsdiffU32.code := GooseAsm.AbsdiffU32.text.fn.absdiff_u32, read by asm_text_nasm from text/absdiff_u32/MANIFEST, sha256 0d1219c5e71ac31a1246b7524b4b9a24712e9d92f58766f4bf1c8a2ca4a71948
+    0f05a9541e0900c4efc87bc818a71dc3a074ae2d12384b8729df68bfe788c167  absdiff_u32.asm
+    ⸨prog|
+      gg_function_1:
+      movl %esi, %edx
+      subl %edi, %edx
+      movl %edi, %eax
+      subl %esi, %eax
+      cmpl %esi, %edi
+      cmovb %edx, %eax
+      ret⸩
+  entry: label gg_function_1, stack reservation 0
+  contract: GooseAsm.AbsdiffU32.absC : X86WP.Mech.Contract GooseAsm.AbsdiffU32.Args
+    ghost: structure GooseAsm.AbsdiffU32.Args
+      a : UInt32
+      b : UInt32
+    pre :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (x_1 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    args :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (t : Kraken.X64.MachineData) =>
+        BitVec.setWidth 32 t.regs.rdi.toBitVec = x.a.toBitVec ∧
+          BitVec.setWidth 32 t.regs.rsi.toBitVec = x.b.toBitVec
+    post :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (x_1 x_2 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    res :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (x_1 s : Kraken.X64.MachineData) =>
+        s.regs.rax.toBitVec =
+          BitVec.setWidth 64 (GooseAsm.Spec.AbsdiffU32.absdiff_u32 x.a x.b).toBitVec
+    ends :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.AbsdiffU32.Args) (x_1 : Kraken.X64.MachineData) => True
+  spec: GooseAsm.Spec.AbsdiffU32.absdiff_u32, from GooseAsm.Spec.AbsdiffU32 (GooseAsm/Spec/AbsdiffU32.lean), sha256 36247e82a15e395a7bee11ba0254f2c1d1064aa26c78a101ab25fcfdb662ba4a
+    -- Generated by hiss 0.7.0+dev from text/absdiff_u32/absdiff_u32.goose. Do not edit.
+    source: text/absdiff_u32/absdiff_u32.goose, sha256 40b8b6be41490f2b011c0f1dd8b1acea57d3ea0d962dbf50353b88b5b0c9bb1e
+    def GooseAsm.Spec.AbsdiffU32.absdiff_u32 : UInt32 → UInt32 → UInt32 :=
+      fun (a b : UInt32) => Id.run (if a < b then Pure.pure (b - a) else Pure.pure (a - b))
+
+== theorem GooseAsm.Add3.add3_meets_code
+
+  module: GooseAsm.Add3 (GooseAsm/Add3.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.Add3.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.Add3.add3C 0 (Kraken.Labels.label! "add3")
+  code: GooseAsm.Add3.code := GooseAsm.Add3.text.fn.add3, read by asm_text_nasm from text/MANIFEST, sha256 201a1b7db50995406e923e2f68ec65adad20fcb484b7939127206a9d50c51545
+    ae398378c1585fe8522d957d5a765fcf21a727f08e4ff8fdd887161a06c3ac57  add3.asm
+    ⸨prog|
+      add3:
+      lea 3(%rdi), %rax
+      ret⸩
+  entry: label add3, stack reservation 0
+  contract: GooseAsm.Add3.add3C : X86WP.Mech.Contract GooseAsm.Add3.Args
+    ghost: structure GooseAsm.Add3.Args
+      a : BitVec 64
+    pre :=
+      fun (x : GooseAsm.Add3.Args) (x_1 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    args :=
+      fun (x : GooseAsm.Add3.Args) (t : Kraken.X64.MachineData) => t.regs.rdi.toBitVec = x.a
+    post :=
+      fun (x : GooseAsm.Add3.Args) (x_1 x_2 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    res :=
+      fun (x : GooseAsm.Add3.Args) (x_1 s : Kraken.X64.MachineData) => s.regs.rax.toBitVec = x.a + 3#64
+    ends :=
+      fun (x : GooseAsm.Add3.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.Add3.Args) (x_1 : Kraken.X64.MachineData) => True
+  spec: none, a hand-written routine: no text/add3.goose beside text/add3.asm, so res is written by hand (on the audit's list of hand-written routines)
+
+== theorem GooseAsm.ClampI16.clamp_i16_meets_code
+
+  module: GooseAsm.ClampI16 (GooseAsm/ClampI16.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.ClampI16.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.ClampI16.clampC 0 (Kraken.Labels.label! "gg_function_1")
+  code: GooseAsm.ClampI16.code := GooseAsm.ClampI16.text.fn.clamp_i16, read by asm_text_nasm from text/clamp_i16/MANIFEST, sha256 95b7208bf5b89659c65b4890c2b9fd58b1975cc1c00b99c347d1b0fcaf07b241
+    610616e973d264e83491a9e36f592a0dfe08e8731e4e65094d970d642c67ed21  clamp_i16.asm
+    ⸨prog|
+      gg_function_1:
+      cmpl %edx, %edi
+      cmovle %edi, %edx
+      cmpl %esi, %edi
+      cmovl %esi, %edx
+      movl %edx, %eax
+      ret⸩
+  entry: label gg_function_1, stack reservation 0
+  contract: GooseAsm.ClampI16.clampC : X86WP.Mech.Contract GooseAsm.ClampI16.Args
+    ghost: structure GooseAsm.ClampI16.Args
+      x : Int16
+      lo : Int16
+      hi : Int16
+    pre :=
+      fun (x : GooseAsm.ClampI16.Args) (x_1 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    args :=
+      fun (g : GooseAsm.ClampI16.Args) (t : Kraken.X64.MachineData) =>
+        BitVec.setWidth 32 t.regs.rdi.toBitVec = BitVec.signExtend 32 (Int16.toBitVec g.x) ∧
+          BitVec.setWidth 32 t.regs.rsi.toBitVec = BitVec.signExtend 32 (Int16.toBitVec g.lo) ∧
+            BitVec.setWidth 32 t.regs.rdx.toBitVec = BitVec.signExtend 32 (Int16.toBitVec g.hi)
+    post :=
+      fun (x : GooseAsm.ClampI16.Args) (x_1 x_2 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    res :=
+      fun (g : GooseAsm.ClampI16.Args) (x s : Kraken.X64.MachineData) =>
+        BitVec.setWidth 16 s.regs.rax.toBitVec =
+          Int16.toBitVec (GooseAsm.Spec.ClampI16.clamp_i16 g.x g.lo g.hi)
+    ends :=
+      fun (x : GooseAsm.ClampI16.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.ClampI16.Args) (x_1 : Kraken.X64.MachineData) => True
+  spec: GooseAsm.Spec.ClampI16.clamp_i16, from GooseAsm.Spec.ClampI16 (GooseAsm/Spec/ClampI16.lean), sha256 35312d95c3744d77845a86e0cc00ffefdf65f7ad05d604fd91768194b91fc62f
+    -- Generated by hiss 0.7.0+dev from text/clamp_i16/clamp_i16.goose. Do not edit.
+    source: text/clamp_i16/clamp_i16.goose, sha256 6f4b19cc6936be211b92326882d7348af912fceccccd2c90a4095d1964c7be7a
+    def GooseAsm.Spec.ClampI16.clamp_i16 : Int16 → Int16 → Int16 → Int16 :=
+      fun (x lo hi : Int16) =>
+        Id.run (if x < lo then Pure.pure lo else if x > hi then Pure.pure hi else Pure.pure x)
+
+== theorem GooseAsm.QrStep.qr_step_meets_code
+
+  module: GooseAsm.QrStep (GooseAsm/QrStep.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.QrStep.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.QrStep.qrC 0 (Kraken.Labels.label! "gg_function_1")
+  code: GooseAsm.QrStep.code := GooseAsm.QrStep.text.fn.qr_step, read by asm_text_nasm from text/qr_step/MANIFEST, sha256 91f04d78155eff0ad8e7d026bd26da52f4623187539027b762761e0990e1ba0e
+    64980e22b6249254267a73b22498484065f98938f88633ca74a00ff75657c8e3  qr_step.asm
+    ⸨prog|
+      gg_function_1:
+      lea (%rdi, %rsi), %eax
+      xorl %edx, %eax
+      roll $16, %eax
+      ret⸩
+  entry: label gg_function_1, stack reservation 0
+  contract: GooseAsm.QrStep.qrC : X86WP.Mech.Contract GooseAsm.QrStep.Args
+    ghost: structure GooseAsm.QrStep.Args
+      a : UInt32
+      b : UInt32
+      d : UInt32
+    pre :=
+      fun (x : GooseAsm.QrStep.Args) (x_1 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    args :=
+      fun (x : GooseAsm.QrStep.Args) (t : Kraken.X64.MachineData) =>
+        BitVec.setWidth 32 t.regs.rdi.toBitVec = x.a.toBitVec ∧
+          BitVec.setWidth 32 t.regs.rsi.toBitVec = x.b.toBitVec ∧
+            BitVec.setWidth 32 t.regs.rdx.toBitVec = x.d.toBitVec
+    post :=
+      fun (x : GooseAsm.QrStep.Args) (x_1 x_2 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    res :=
+      fun (x : GooseAsm.QrStep.Args) (x_1 s : Kraken.X64.MachineData) =>
+        s.regs.rax.toBitVec = BitVec.setWidth 64 (GooseAsm.Spec.QrStep.qr_step x.a x.b x.d).toBitVec
+    ends :=
+      fun (x : GooseAsm.QrStep.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.QrStep.Args) (x_1 : Kraken.X64.MachineData) => True
+  spec: GooseAsm.Spec.QrStep.qr_step, from GooseAsm.Spec.QrStep (GooseAsm/Spec/QrStep.lean), sha256 e9bc76b68a0cf76d76c79f1a50a89dd354b2aa6e430d18bbee6cde6f05a7f3f5
+    -- Generated by hiss 0.7.0+dev from text/qr_step/qr_step.goose. Do not edit.
+    source: text/qr_step/qr_step.goose, sha256 122c3f89b03b19a492f44f9e39d3e1df20926bff927409fa2832bba348632d93
+    def GooseAsm.Spec.QrStep.qr_step : UInt32 → UInt32 → UInt32 → UInt32 :=
+      fun (a b d : UInt32) =>
+        Id.run
+          (have s := a + b;
+          have t := d ^^^ s;
+          Pure.pure (Hiss.shl t 16 ||| Hiss.shr t 16))
+
+== theorem GooseAsm.WellKnownPort.well_known_port_meets_code
+
+  module: GooseAsm.WellKnownPort (GooseAsm/WellKnownPort.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.WellKnownPort.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.WellKnownPort.wkpC 0
+          (Kraken.Labels.label! "gg_function_1")
+  code: GooseAsm.WellKnownPort.code := GooseAsm.WellKnownPort.text.fn.well_known_port, read by asm_text_nasm from text/well_known_port/MANIFEST, sha256 6b4b8b93d9df52c2206d163106ddcaf15d76139e79456898fe10006dd9c55583
+    c93ddf20e7c19e6bb23174a6b9b2eb8db29ad7dda5fa40df991138bce68905be  well_known_port.asm
+    ⸨prog|
+      gg_function_1:
+      xorl %eax, %eax
+      cmpl $1024, %edi
+      setb %al
+      ret⸩
+  entry: label gg_function_1, stack reservation 0
+  contract: GooseAsm.WellKnownPort.wkpC : X86WP.Mech.Contract GooseAsm.WellKnownPort.Args
+    ghost: structure GooseAsm.WellKnownPort.Args
+      port : UInt16
+    pre :=
+      fun (x : GooseAsm.WellKnownPort.Args) (x_1 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    args :=
+      fun (x : GooseAsm.WellKnownPort.Args) (t : Kraken.X64.MachineData) =>
+        BitVec.setWidth 32 t.regs.rdi.toBitVec = BitVec.setWidth 32 x.port.toBitVec
+    post :=
+      fun (x : GooseAsm.WellKnownPort.Args) (x_1 x_2 : Kraken.X64.MachineData) => X86WP.Heap.SepProp.emp
+    res :=
+      fun (x : GooseAsm.WellKnownPort.Args) (x_1 s : Kraken.X64.MachineData) =>
+        BitVec.setWidth 8 s.regs.rax.toBitVec =
+          (Bool.toUInt8 (GooseAsm.Spec.WellKnownPort.well_known_port x.port)).toBitVec
+    ends :=
+      fun (x : GooseAsm.WellKnownPort.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.WellKnownPort.Args) (x_1 : Kraken.X64.MachineData) => True
+  spec: GooseAsm.Spec.WellKnownPort.well_known_port, from GooseAsm.Spec.WellKnownPort (GooseAsm/Spec/WellKnownPort.lean), sha256 445216136a8bbbe326ad14b91519758d9cfd0d54cb039245366788f466e89718
+    -- Generated by hiss 0.7.0+dev from text/well_known_port/well_known_port.goose. Do not edit.
+    source: text/well_known_port/well_known_port.goose, sha256 980d317ac52f656b14e347fe3468cb41502f89bd4dbce5c6607e9432f9c2ba7c
+    def GooseAsm.Spec.WellKnownPort.well_known_port : UInt16 → Bool :=
+      fun (port : UInt16) => Id.run (Pure.pure (Decidable.decide (port < 1024)))
+
+== Checks
+all passed

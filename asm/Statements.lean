@@ -1,0 +1,519 @@
+import GooseAsm
+import Lean
+
+/-!
+# The statement audit
+
+What every `*_meets_code` theorem of GooseAsm claims, written to `statements.txt`, and checks of the
+shape of each claim. `./statements.sh` runs this file (`lake env lean Statements.lean`, after `lake
+build`); CI runs `./statements.sh --check`, which fails when the file differs from what the theorems
+state, so that a weakened contract or an added assumption cannot go in unreviewed.
+
+A theorem `<name>_meets_code {k : Nat} (hk : XInfixAt code k) : <C>.Meets d (label! "<f>")` means what
+four things say, and the file pins each of them:
+
+- the theorem's type: its hypotheses and its conclusion, printed in full;
+- its contract `C`: every field (the defaults included) and the ghost structure of its arguments;
+- the code: the program that `asm_text_nasm` read, printed, with the SHA-256 of its MANIFEST and of
+  each file the MANIFEST lists, checked against the files;
+- the specification: the function of hiss's translation that `res` names, with the SHA-256 of the
+  translation and of the Goose source that hiss and goose-goose both read;
+
+and the convention: X86WP's `Contract.Meets` and the System V conditions it is made of (the callee-
+saved registers, the stack, the return), printed once. The rest of the semantics is pinned by the
+Graken and hiss revisions and the toolchain, which the file names, so that a bump changes the file.
+-/
+
+open Lean Meta
+
+namespace Statements
+
+/-! ## What the audit admits -/
+
+/-- The theorems about hand-written routines, which have no Goose source and so no specification by
+hiss: their `res` is written by hand. A theorem goes on this list only by a reviewed change here. -/
+def handWritten : List Name := [``GooseAsm.Add3.add3_meets_code]
+
+/-- The definitions that give `Contract.Meets` its meaning, printed in full: the host and the
+placement of the code, what a contract is, and what meeting one asks (System V's entry and return
+conditions, the callee-saved registers among them, and the stack). -/
+def convention : List Name := [
+  ``Kraken.X64.Host, ``X86WP.XHost, ``X86WP.XInfixAt, ``X86WP.XFrag,
+  ``X86WP.Mech.Contract, ``X86WP.Mech.Contract.Meets, ``X86WP.Mech.Contract.Outcome,
+  ``Kraken.X64.MachineData.noMem, ``X86WP.Mech.Kept, ``X86WP.Mech.keptC,
+  ``X86WP.Mech.StackOK, ``X86WP.Mech.StackAt, ``X86WP.RdOK, ``X86WP.WrOK,
+  ``Kraken.X64.SysV.Call, ``Kraken.X64.SysV.Ret, ``Kraken.X64.SysV.SavedRegs,
+  ``Kraken.X64.Stack.EntryAligned, ``Kraken.X64.Stack.RetCell, ``Kraken.Stack.Reserve,
+  ``Kraken.Stack.Owned]
+
+/-- A theorem's stack reservation `d` is below this. From `2 ^ 64` up every contract is met
+(`Contract.Meets.of_large`), and just below that no entry state admits the reservation either. -/
+def maxReserve : Nat := 2 ^ 32
+
+/-- Lean's standard axioms, the only ones a theorem may rest on. -/
+def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-! ## Printing -/
+
+/-- The printer's options, fixed: full names, the types of binders, no proofs, field notation only for
+structure projections, and a fixed width. -/
+def ppOptions : Options :=
+  Options.empty
+    |>.setBool `pp.fullNames true
+    |>.setBool `pp.funBinderTypes true
+    |>.setBool `pp.proofs false
+    |>.setBool `pp.fieldNotation.generalized false
+    |>.setBool `pp.deepTerms true
+    |>.set `pp.maxSteps (100000000 : Nat)
+    |>.set `format.width (100 : Nat)
+
+/-- `e` printed with the audit's options, its lines after the first indented by `ind` spaces. -/
+def pp (e : Expr) (ind : Nat) : MetaM String := do
+  let f ← withOptions (fun _ => ppOptions) (ppExpr e)
+  return (Format.nest ind f).pretty 100
+
+/-! ## Reading terms -/
+
+def moduleOf (env : Environment) (n : Name) : Option Name :=
+  (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+
+/-- The source file of a module of this package. -/
+def moduleFile (m : Name) : String :=
+  String.intercalate "/" (m.components.map (·.toString)) ++ ".lean"
+
+def strLit? : Expr → Option String
+  | .lit (.strVal s) => some s
+  | _ => none
+
+/-- A numeral of type `Nat`: a raw literal or `OfNat.ofNat Nat n _`. -/
+def natLit? (e : Expr) : Option Nat :=
+  match e with
+  | .lit (.natVal n) => some n
+  | _ =>
+    match e.getAppFn, e.getAppArgs with
+    | .const ``OfNat.ofNat _, #[.const ``Nat [], .lit (.natVal n), _] => some n
+    | _, _ => none
+
+/-- The elements of a list as `asm_text_nasm` declares it: a literal, or segments joined by `++`. -/
+partial def listElems (env : Environment) (e : Expr) : Option (List Expr) :=
+  match e.getAppFn, e.getAppArgs with
+  | .const ``List.nil _, #[_] => some []
+  | .const ``List.cons _, #[_, h, t] => (h :: ·) <$> listElems env t
+  | .const ``List.append _, #[_, a, b] => (· ++ ·) <$> listElems env a <*> listElems env b
+  | .const n _, #[] => (env.find? n).bind (·.value?) |>.bind (listElems env)
+  | _, _ => none
+
+def pair? (e : Expr) : Option (Expr × Expr) :=
+  match e.getAppFn, e.getAppArgs with
+  | .const ``Prod.mk _, #[_, _, a, b] => some (a, b)
+  | _, _ => none
+
+/-! ## Goose's types, as hiss translates them -/
+
+def leanType? : String → Option Name
+  | "u8" => some ``UInt8 | "u16" => some ``UInt16 | "u32" => some ``UInt32 | "u64" => some ``UInt64
+  | "i8" => some ``Int8 | "i16" => some ``Int16 | "i32" => some ``Int32 | "i64" => some ``Int64
+  | "bool" => some ``Bool
+  | _ => none
+
+/-- The width of a fixed-width type, a `bool` taking the byte C passes it in. -/
+def typeWidth? : Name → Option Nat
+  | ``UInt8 | ``Int8 | ``Bool => some 8
+  | ``UInt16 | ``Int16 => some 16
+  | ``UInt32 | ``Int32 => some 32
+  | ``UInt64 | ``Int64 => some 64
+  | _ => none
+
+/-- The arguments and result of a function type with no dependency. -/
+partial def arrows : Expr → List Expr × Expr
+  | .forallE _ a b _ => if b.hasLooseBVars then ([], .forallE `_ a b .default)
+    else let (as, r) := arrows b; (a :: as, r)
+  | e => ([], e)
+
+/-- `"qr_step"` as hiss's module names it, `QrStep` (`text/regen.sh` names it the same way). -/
+def camel (stem : String) : String := String.join ((stem.splitOn "_").map String.capitalize)
+
+/-- goose-goose's first line of an emitted file, `; goose-goose: f(u32, u32) -> u32, line 2, ...`:
+the function's name, its argument types and its result type. -/
+def parseHeader (line : String) : Option (String × List String × String) := do
+  let tag := "; goose-goose: "
+  guard (line.startsWith tag)
+  let rest := (line.drop tag.length).toString
+  let [fname, rest] := rest.splitOn "(" | none
+  let [params, rest] := rest.splitOn ") -> " | none
+  let ret := (rest.splitOn ",").head!
+  let ps := if params.isEmpty then [] else params.splitOn ", "
+  return (fname, ps, ret)
+
+/-! ## Files -/
+
+def sha256File (path : System.FilePath) : IO String := do
+  return AsmRead.Sha256.hex (← IO.FS.readBinFile path)
+
+def firstLine (path : System.FilePath) : IO String := do
+  return ((← IO.FS.readFile path).splitOn "\n").head!
+
+/-- The files named `name` under `dir`, as paths from this directory. -/
+partial def findFiles (dir : System.FilePath) (name : String) : IO (Array System.FilePath) := do
+  let mut out := #[]
+  for ent in ← dir.readDir do
+    let p := dir / ent.fileName
+    if ← p.isDir then out := out ++ (← findFiles p name)
+    else if ent.fileName == name then out := out.push p
+  return out.qsort (·.toString < ·.toString)
+
+/-- The modules of `dir`'s `.lean` files, under `pre`. -/
+partial def diskModules (dir : System.FilePath) (pre : Name) : IO (Array Name) := do
+  let mut out := #[]
+  for ent in ← dir.readDir do
+    let p := dir / ent.fileName
+    if ← p.isDir then out := out ++ (← diskModules p (pre.str ent.fileName))
+    else if ent.fileName.endsWith ".lean" then out := out.push (pre.str (ent.fileName.dropEnd 5).toString)
+  return out.qsort (·.toString < ·.toString)
+
+/-! ## Finding the theorems -/
+
+def isMeetsCode : Name → Bool
+  | .str _ s => s.endsWith "_meets_code"
+  | _ => false
+
+/-- Every `*_meets_code` theorem of GooseAsm's modules, by name; and errors for any module under
+`GooseAsm/` that `GooseAsm.lean` does not import (its theorems would escape the audit), any
+`*_meets_code` that is not a theorem, and any theorem that concludes `Contract.Meets` under another
+name. -/
+def discover : MetaM (Array Name × Array String) := do
+  let env ← getEnv
+  let mut errs := #[]
+  for m in ← diskModules "GooseAsm" `GooseAsm do
+    unless env.header.moduleNames.contains m do
+      errs := errs.push s!"{moduleFile m} is not imported by GooseAsm.lean: its theorems would escape the audit"
+  let mut thms := #[]
+  for h : i in [0:env.header.moduleNames.size] do
+    unless (`GooseAsm).isPrefixOf env.header.moduleNames[i] do continue
+    for c in env.header.moduleData[i]!.constNames do
+      let some ci := env.find? c | continue
+      let isThm := ci matches .thmInfo _
+      if isMeetsCode c then
+        if isThm then thms := thms.push c
+        else errs := errs.push s!"{c}: named *_meets_code but not a theorem"
+      else if isThm && ci.type.getForallBody.getAppFn.isConstOf ``X86WP.Mech.Contract.Meets then
+        errs := errs.push s!"{c}: concludes Contract.Meets but is not named *_meets_code, so the audit would not see it"
+  if thms.isEmpty then errs := errs.push "no *_meets_code theorem in GooseAsm"
+  return (thms.qsort (·.toString < ·.toString), errs)
+
+/-! ## The checks -/
+
+/-- What the shape of a theorem's type names. -/
+structure Shape where
+  code : Name
+  contract : Name
+  /-- Whether the contract takes the host (`[XHost]`), as one whose `acc` names `WrOK` would. -/
+  contractTakesHost : Bool
+  ghost : Name
+  reserve : Nat
+  label : String
+
+/-- **The shape**: `∀ [XHost] {k : Nat}, XInfixAt code k → Contract.Meets C d (label! "<f>")`, with one
+hypothesis, the placement, and nothing else: `code` and `C` constants of the theorem's module, `C`'s
+ghost a structure of that module, `d` a numeral below `maxReserve`, and the entry a label of the
+host's program. -/
+def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) : Except String Shape := do
+  unless ci.levelParams.isEmpty do throw "universe parameters"
+  let .forallE _ hostTy b1 .instImplicit := ci.type | throw "the first binder must be [X86WP.XHost]"
+  unless hostTy.isConstOf ``X86WP.XHost do throw "the first binder must be [X86WP.XHost]"
+  let .forallE _ natTy b2 .implicit := b1 | throw "the second binder must be {k : Nat}"
+  unless natTy.isConstOf ``Nat do throw "the second binder must be {k : Nat}"
+  let .forallE _ hkTy body .default := b2
+    | throw "the third binder must be (hk : X86WP.XInfixAt code k), and the only hypothesis"
+  let code ← match hkTy.getAppFn, hkTy.getAppArgs with
+    | .const ``X86WP.XInfixAt [], #[.bvar 1, .const c [], .bvar 0] => pure c
+    | _, _ => throw "the third binder must be (hk : X86WP.XInfixAt code k), code a constant, and the only hypothesis"
+  if body.isForall then throw "a hypothesis after (hk : X86WP.XInfixAt code k): the placement is the only one"
+  let (ghostE, c, d, entry) ← match body.getAppFn, body.getAppArgs with
+    | .const ``X86WP.Mech.Contract.Meets [], #[g, .bvar 2, c, d, e] => pure (g, c, d, e)
+    | _, _ => throw "the conclusion must be X86WP.Mech.Contract.Meets C d entry, on the theorem's host"
+  let (contract, takesHost) ← match c with
+    | .const n [] => pure (n, false)
+    | .app (.const n []) (.bvar 2) => pure (n, true)
+    | _ => throw "the contract must be a constant: its definition"
+  let .const ghost [] := ghostE | throw "the contract's ghost type must be a structure"
+  let some reserve := natLit? d | throw "the stack reservation must be a numeral"
+  unless reserve < maxReserve do
+    throw s!"the stack reservation {reserve} is not below {maxReserve}: from 2^64 up every contract is met (Contract.Meets.of_large)"
+  let label ← match entry.getAppFn, entry.getAppArgs with
+    | .const ``Kraken.Labels.label! [], #[inst, .lit (.strVal s)] =>
+      unless inst == mkApp (.const ``Kraken.X64.instLabelsOfHost [])
+          (mkApp (.const ``X86WP.XHost.toHost []) (.bvar 2)) do
+        throw "the entry must be a label of the host's program (Kraken.X64.instLabelsOfHost)"
+      pure s
+    | _, _ => throw "the entry must be (Kraken.Labels.label! \"<function>\")"
+  for (what, n) in [("code", code), ("contract", contract), ("ghost type", ghost)] do
+    unless moduleOf env n == moduleOf env thm do throw s!"the {what} {n} is not of the theorem's module"
+  unless isStructure env ghost do throw s!"the ghost type {ghost} is not a structure"
+  return { code, contract, contractTakesHost := takesHost, ghost, reserve, label }
+
+/-- The code a theorem places, as `asm_text_nasm` declared it. -/
+structure Prog where
+  /-- `NAME`, as the `asm_text_nasm` line names it, with the theorem's namespace. -/
+  base : Name
+  stem : String
+  fn : Name
+  manifestSha : String
+  files : List (String × String)
+  /-- The labels of the code, and the function labels of the file set. -/
+  labels : List String
+  fnLabels : List String
+
+def readProg (env : Environment) (code : Name) : Except String Prog := do
+  let some (.defnInfo d) := env.find? code | throw s!"{code} is not a definition"
+  let .const fn [] := d.value | throw s!"{code} must be the code asm_text_nasm declares, NAME.fn.<file>"
+  let .str (.str base "fn") stem := fn | throw s!"{code} := {fn}: not NAME.fn.<file>, as asm_text_nasm declares"
+  let some manifestSha := (env.find? (base ++ `manifestSha)).bind (·.value?) |>.bind strLit?
+    | throw s!"{base}.manifestSha: not as asm_text_nasm declares it"
+  let filesE := (env.find? (base ++ `files)).bind (·.value?)
+  let some files := filesE.bind (listElems env) |>.bind (·.mapM fun e => do
+      let (a, b) ← pair? e; return (← strLit? a, ← strLit? b))
+    | throw s!"{base}.files: not as asm_text_nasm declares it"
+  let fnsE := (env.find? (base ++ `fns)).bind (·.value?)
+  let some fnLabels := fnsE.bind (listElems env) |>.bind (·.mapM fun e => do strLit? (← pair? e).1)
+    | throw s!"{base}.fns: not as asm_text_nasm declares it"
+  let some dirs := (env.find? fn).bind (·.value?) |>.bind (listElems env)
+    | throw s!"{fn}: not a program as asm_text_nasm declares it"
+  let labels := dirs.filterMap fun e =>
+    if e.isAppOfArity ``Kraken.Directive.label 3 then strLit? e.appArg! else none
+  return { base, stem, fn, manifestSha, files, labels, fnLabels }
+
+/-- The MANIFEST the code was read from: the one under `text/` whose SHA-256 is the one the
+`asm_text_nasm` line pins; and each file it lists, which must have the SHA-256 it gives. -/
+def checkFiles (p : Prog) : IO (Except String System.FilePath) := do
+  let mut hits := #[]
+  for m in ← findFiles "text" "MANIFEST" do
+    if (← sha256File m) == p.manifestSha then hits := hits.push m
+  let #[manifest] := hits
+    | return .error s!"{hits.size} MANIFESTs under text/ have the SHA-256 {p.manifestSha} that {p.base}'s asm_text_nasm line pins, not one"
+  let dir := manifest.parent.getD "."
+  for (f, sha) in p.files do
+    let path := dir / f
+    unless ← path.pathExists do return .error s!"{path}: listed in {manifest}, missing"
+    let have_ ← sha256File path
+    unless have_ == sha do return .error s!"{path}: SHA-256 {have_}, {manifest} says {sha}"
+  return .ok manifest
+
+/-- hiss's translation of the Goose source a routine was compiled from. -/
+structure Spec where
+  fn : Name
+  module : Name
+  file : String
+  fileSha : String
+  header : String
+  source : String
+  sourceSha : String
+  resultWidth : Nat
+  result : Name
+
+/-- **The specification** of the code read from `dir`: goose-goose compiled `dir/<stem>.goose` to
+`dir/<stem>.asm`, whose first line names the function and its signature, and hiss translated the
+same source to `GooseAsm/Spec/<Stem>.lean`, whose first line says so. The function of that name in
+that module, with that signature, is the specification; the module imports Hiss alone. -/
+def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (Except String Spec) := do
+  let source := (dir / s!"{stem}.goose").toString
+  let asm := dir / s!"{stem}.asm"
+  let some (fname, params, ret) := parseHeader (← firstLine asm)
+    | return .error s!"{asm}: the first line is not goose-goose's '; goose-goose: f(...) -> t, ...'"
+  let module := (`GooseAsm.Spec).str (camel stem)
+  let file := moduleFile module
+  unless env.header.moduleNames.contains module do
+    return .error s!"{module}: hiss's translation of {source} is not imported"
+  let header ← firstLine file
+  unless header.startsWith "-- Generated by hiss " && header.endsWith s!" from {source}. Do not edit." do
+    return .error s!"{file}: the first line is not hiss's '-- Generated by hiss <version> from {source}. Do not edit.'"
+  let some idx := env.getModuleIdx? module | return .error s!"{module}: not imported"
+  for imp in env.header.moduleData[idx.toNat]!.imports do
+    unless imp.module == `Init || imp.module == `Hiss do
+      return .error s!"{module} imports {imp.module}: hiss's translations import Hiss alone"
+  let fn := module.str fname
+  let some (.defnInfo d) := env.find? fn | return .error s!"{fn}: not in hiss's translation {module}"
+  unless moduleOf env fn == some module do return .error s!"{fn}: not defined in {module}"
+  let some ps := params.mapM leanType? | return .error s!"{asm}: a type hiss's types do not name: {params}"
+  let some r := leanType? ret | return .error s!"{asm}: a type hiss's types do not name: {ret}"
+  let (as, res) := arrows d.type
+  unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a.isConstOf p) && res.isConstOf r do
+    return .error s!"{fn}'s type is not {fname}({", ".intercalate params}) -> {ret}, as goose-goose's header gives it"
+  let some resultWidth := typeWidth? r | return .error s!"{fn}: no width for the result type {r}"
+  return .ok { fn, module, file, fileSha := ← sha256File file, header, source,
+               sourceSha := ← sha256File source, resultWidth, result := r }
+
+/-- The contract's fields, from its definition: a `Contract.mk` of the ghost type and six fields, under
+the theorem's host `host` if the contract takes one. -/
+def contractFields (env : Environment) (s : Shape) (host : Expr) : MetaM (Array Expr) := do
+  let some (.defnInfo d) := env.find? s.contract | throwError "{s.contract} is not a definition"
+  let v := if s.contractTakesHost then d.value.beta #[host] else d.value
+  unless v.isAppOfArity ``X86WP.Mech.Contract.mk 7 do
+    throwError "{s.contract} is not a structure instance of its six fields (Contract.mk), so its fields cannot be read off"
+  return v.getAppArgs[1:].toArray
+
+/-! ## Writing the file -/
+
+/-- A definition, structure or class, printed in full. -/
+def printConst (env : Environment) (n : Name) : MetaM (Array String) := do
+  let some ci := env.find? n | throwError "{n}: unknown"
+  if isStructure env n then
+    let kind := if isClass env n then "class" else "structure"
+    let some (.inductInfo ii) := env.find? n | throwError "{n}: not an inductive"
+    -- the parameters as binders, then each field's type under them, and its default if it has one
+    return ← forallBoundedTelescope ii.type (some ii.numParams) fun ps sort => do
+      let mut binders := ""
+      for p in ps do
+        let d ← p.fvarId!.getDecl
+        binders := binders ++ s!" ({d.userName} : {← pp d.type 4})"
+      let mut out := #[s!"{kind} {n}{binders} : {← pp sort 4}"]
+      for f in getStructureFields env n do
+        -- the projection: a theorem for a field that is a proof
+        let some pd := env.find? (n ++ f) | throwError "{n ++ f}: not a projection"
+        let ty ← instantiateForall pd.type ps
+        let ty ← forallBoundedTelescope ty (some 1) fun _ b => pp b 6
+        let mut dflt := ""
+        if let some dn := getDefaultFnForField? env n f then
+          if let some v := (env.find? dn).bind (·.value?) then
+            let v := v.beta ps
+            -- Lean wraps a field's default in `id`
+            let v := if v.isAppOfArity ``id 2 then v.appArg! else v
+            dflt := s!" :=\n      {← pp v 6}"
+        out := out.push s!"  {f} : {ty}{dflt}"
+      return out
+  match ci with
+  | .defnInfo d => return #[s!"def {n} : {← pp d.type 4} :=", s!"  {← pp d.value 2}"]
+  | _ => return #[s!"{n} : {← pp ci.type 4}"]
+
+def depLines : IO (Array String) := do
+  let tc := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile "lake-manifest.json"))
+  let pkgs ← IO.ofExcept (j.getObjValAs? (Array Json) "packages")
+  let mut out := #[s!"toolchain: {tc}"]
+  let mut ls := #[]
+  for p in pkgs do
+    let name ← IO.ofExcept (p.getObjValAs? String "name")
+    let url ← IO.ofExcept (p.getObjValAs? String "url")
+    let rev ← IO.ofExcept (p.getObjValAs? String "rev")
+    let sub := match p.getObjValAs? String "subDir" with | .ok d => s!" ({d})" | .error _ => ""
+    ls := ls.push s!"{name}: {url} @ {rev}{sub}"
+  return out ++ ls.qsort (· < ·)
+
+/-- Everything about one theorem: its lines in the file, and what failed. -/
+def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
+  -- the theorem's host, for a contract that takes it
+  withLocalDecl `inst .instImplicit (.const ``X86WP.XHost []) fun host => do
+  let env ← getEnv
+  let some ci := env.find? thm | throwError "{thm}: unknown"
+  let m := (moduleOf env thm).getD .anonymous
+  let mut out := #[s!"== theorem {thm}", "", s!"  module: {m} ({moduleFile m})", "  type:",
+    s!"    {← pp ci.type 4}"]
+  let mut errs : Array String := #[]
+  -- axioms
+  let ax := (← collectAxioms thm).qsort (·.toString < ·.toString)
+  for a in ax do
+    unless standardAxioms.contains a do errs := errs.push s!"rests on the axiom {a}, not one of Lean's standard ones"
+  let s ← match checkShape env thm ci with
+    | .ok s => pure s
+    | .error e => return (out, errs.push s!"shape: {e}")
+  -- the code
+  let p ← match readProg env s.code with
+    | .ok p => pure p
+    | .error e => return (out, errs.push s!"code: {e}")
+  let manifest ← match ← checkFiles p with
+    | .ok m => pure m
+    | .error e => return (out, errs.push s!"code: {e}")
+  unless p.labels.contains s.label && p.fnLabels.contains s.label do
+    errs := errs.push s!"the entry label {s.label} is not a function label of {s.code}"
+  let some (.defnInfo pd) := env.find? p.fn | throwError "{p.fn}: not a definition"
+  out := out ++ #[
+    s!"  code: {s.code} := {p.fn}, read by asm_text_nasm from {manifest}, sha256 {p.manifestSha}"]
+  for (f, sha) in p.files do out := out.push s!"    {sha}  {f}"
+  out := out ++ #[s!"    {← pp pd.value 4}", s!"  entry: label {s.label}, stack reservation {s.reserve}"]
+  -- the contract
+  let some cci := env.find? s.contract | throwError "{s.contract}: unknown"
+  out := out.push s!"  contract: {s.contract} : {← pp cci.type 4}"
+  out := out.push s!"    ghost: structure {s.ghost}"
+  for f in getStructureFields env s.ghost do
+    let some (.defnInfo fd) := env.find? (s.ghost ++ f) | throwError "{s.ghost ++ f}: not a projection"
+    out := out.push s!"      {f} : {← pp (arrows fd.type).2 8}"
+  let fields ← try contractFields env s host
+    catch e => return (out, errs.push s!"contract: {← e.toMessageData.toString}")
+  for (name, v) in #["pre", "args", "post", "res", "ends", "acc"].zip fields do
+    out := out.push s!"    {name} :=\n      {← pp v 6}"
+  -- the specification
+  let dir := manifest.parent.getD "."
+  let hasSource ← (dir / s!"{p.stem}.goose").pathExists
+  let isHand := handWritten.contains thm
+  let _spec? ← if isHand then
+      if hasSource then
+        errs := errs.push s!"on the audit's list of hand-written routines, but {dir}/{p.stem}.goose is its Goose source"
+      out := out.push s!"  spec: none, a hand-written routine: no {dir}/{p.stem}.goose beside {dir}/{p.stem}.asm, so res is written by hand (on the audit's list of hand-written routines)"
+      pure none
+    else if !hasSource then
+      errs := errs.push s!"no Goose source {dir}/{p.stem}.goose, and not on the audit's list of hand-written routines"
+      pure none
+    else match ← findSpec env dir p.stem with
+      | .ok sp => do
+        let some (.defnInfo sd) := env.find? sp.fn | throwError "{sp.fn}: unknown"
+        out := out ++ #[
+          s!"  spec: {sp.fn}, from {sp.module} ({sp.file}), sha256 {sp.fileSha}",
+          s!"    {sp.header}",
+          s!"    source: {sp.source}, sha256 {sp.sourceSha}",
+          s!"    def {sp.fn} : {← pp sd.type 6} :=", s!"      {← pp sd.value 6}"]
+        pure (some sp)
+      | .error e => errs := errs.push s!"spec: {e}"; pure none
+  -- the rest of GooseAsm that the statement depends on, if anything
+  let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name, p.fn] ++
+    (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
+  let mut seen : NameSet := {}
+  let mut todo := ci.type.getUsedConstants.toList
+  let mut extra := #[]
+  while true do
+    let some n := todo.head? | break
+    todo := todo.tail
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some m := moduleOf env n | continue
+    unless (`GooseAsm).isPrefixOf m && !((`GooseAsm.Spec).isPrefixOf m) do continue
+    if n == p.fn then continue
+    unless known.contains n do extra := extra.push n
+    if let some c := env.find? n then
+      todo := todo ++ c.type.getUsedConstants.toList ++ ((c.value?.map (·.getUsedConstants.toList)).getD [])
+  unless extra.isEmpty do
+    out := out.push "  also of GooseAsm:"
+    for n in extra.qsort (·.toString < ·.toString) do
+      for l in ← printConst env n do out := out.push s!"    {l}"
+  return (out, errs)
+
+def main : MetaM Unit := do
+  let env ← getEnv
+  let (thms, discoverErrs) ← discover
+  let mut out := #[
+    "# What goose-lean's assembly theorems claim, as Lean elaborates them: every *_meets_code",
+    "# theorem of GooseAsm with its type, its contract, its code and its specification, and the",
+    "# convention they are stated in. Written by ./statements.sh (Statements.lean) after lake build;",
+    "# CI fails when it differs from the theorems. A change here is a change of what is proved:",
+    "# review it, and commit it with the change that made it.",
+    ""]
+  out := out ++ (← depLines)
+  out := out ++ #["", s!"theorems: {thms.size}"] ++ thms.map (s!"  {·}")
+  out := out ++ #["", "== The convention: X86WP's Contract.Meets and the System V conditions it is made of", ""]
+  for n in convention do
+    out := out ++ (← printConst env n) ++ #[""]
+  let mut errs := discoverErrs
+  for thm in thms do
+    let (lines, es) ← auditTheorem thm
+    out := out ++ lines ++ #[""]
+    errs := errs ++ es.map (s!"{thm}: {·}")
+  out := out.push "== Checks"
+  if errs.isEmpty then out := out.push "all passed"
+  else out := out ++ errs.map (s!"FAILED: {·}")
+  let path := (← IO.getEnv "STATEMENTS_OUT").getD "statements.txt"
+  IO.FS.writeFile path (String.intercalate "\n" out.toList ++ "\n")
+  unless errs.isEmpty do
+    throwError "statement audit: {errs.size} check(s) failed:\n{String.intercalate "\n" errs.toList}"
+
+end Statements
+
+run_meta Statements.main
