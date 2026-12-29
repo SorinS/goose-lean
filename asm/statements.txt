@@ -143,6 +143,14 @@ def Kraken.Stack.Owned : Nat → BitVec 64 → Mem 64 → Prop :=
   fun (n : Nat) (a : BitVec 64) (m : Mem 64) =>
     ∃ (bs : List UInt8), List.length bs = n ∧ List.At bs a = m
 
+== The panic routines an ends may name, each for the abort of hiss's it stands for
+
+gg_asm_division_by_zero: Hiss.Abort.divByZero
+  void gg_asm_division_by_zero(void) { gg_fail("division by zero"); }, which goose-goose's C defines beside its runtime: the call its gg_udiv and gg_umod make on a zero divisor, the message "goose runtime error: division by zero" on stderr, exit status 1; it takes no argument
+
+def Hiss.Res : Type → Type :=
+  fun (α : Type) => Except Hiss.Abort α
+
 == theorem GooseAsm.AbsdiffU32.absdiff_u32_meets_code
 
   module: GooseAsm.AbsdiffU32 (GooseAsm/AbsdiffU32.lean)
@@ -221,7 +229,7 @@ def Kraken.Stack.Owned : Nat → BitVec 64 → Mem 64 → Prop :=
         False
     acc :=
       fun (x : GooseAsm.Add3.Args) (x_1 : Kraken.X64.MachineData) => True
-  spec: none, a hand-written routine: no text/add3.goose beside text/add3.asm, so res is written by hand (on the audit's list of hand-written routines)
+  spec: none, a hand-written routine: no Goose source text/text.goose for text/add3.asm, so res is written by hand (on the audit's list of hand-written routines)
 
 == theorem GooseAsm.ClampI16.clamp_i16_meets_code
 

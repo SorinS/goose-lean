@@ -29,7 +29,10 @@ source, and four of the contract's fields: `args` assumes one register per argum
 passes it and nothing more; `pre`, `args` and `acc` read neither the result register nor the
 specification, so none assumes the result, and every piece of `pre` and `acc` reads the entry state,
 so neither assumes anything of the arguments alone; `res` is hiss's function of the arguments in at
-least the result type's bits of `rax`; and `ends` is `False`, no outcome but the return.
+least the result type's bits of `rax` (for a function that can abort, a `Hiss.Res`, the value it
+succeeds with); and `ends` is `False`, no outcome but the return, or, for a function that can
+abort, exactly the panic: hiss's function is the abort a panic routine of the audit's list stands
+for, and control is at that routine's entry, entered as System V enters a function.
 -/
 
 open Lean Meta
@@ -68,6 +71,26 @@ def maxReserve : Nat := 2 ^ 32
 
 /-- Lean's standard axioms, the only ones a theorem may rest on. -/
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-- A routine of the C runtime that goose-goose's assembly calls where the C fails, and that never
+returns: what a contract's `ends` may name, for the abort of hiss's that it stands for. -/
+structure PanicRoutine where
+  /-- The routine's symbol, which the code calls (outside the files read). -/
+  label : String
+  /-- The abort of hiss's `Res` that the routine stands for. -/
+  abort : Name
+  /-- What it is, for the file. -/
+  what : String
+
+/-- **The panic routines an `ends` may name**, each for one abort. A routine goes on this list only by
+a reviewed change here. Each takes no argument (its message is inside it), so the panic outcome names
+no argument register; a routine that took arguments would add their equations to the outcome's form
+(`panicEnds`) in the same change. -/
+def panicRoutines : List PanicRoutine := [
+  { label := "gg_asm_division_by_zero", abort := ``Hiss.Abort.divByZero,
+    what := "void gg_asm_division_by_zero(void) { gg_fail(\"division by zero\"); }, which goose-goose's C \
+      defines beside its runtime: the call its gg_udiv and gg_umod make on a zero divisor, the message \
+      \"goose runtime error: division by zero\" on stderr, exit status 1; it takes no argument" }]
 
 /-! ## Printing -/
 
@@ -347,6 +370,8 @@ structure Prog where
   /-- The labels of the code, and the function labels of the file set. -/
   labels : List String
   fnLabels : List String
+  /-- The functions outside the file set that its files call (`asm_text_nasm_open`'s list). -/
+  outside : List String
 
 def readProg (env : Environment) (code : Name) : Except String Prog := do
   let some (.defnInfo d) := env.find? code | throw s!"{code} is not a definition"
@@ -365,7 +390,11 @@ def readProg (env : Environment) (code : Name) : Except String Prog := do
     | throw s!"{fn}: not a program as asm_text_nasm declares it"
   let labels := dirs.filterMap fun e =>
     if e.isAppOfArity ``Kraken.Directive.label 3 then strLit? e.appArg! else none
-  return { base, stem, fn, manifestSha, files, labels, fnLabels }
+  let outside := match (env.find? (base ++ `outside)).bind (·.value?) with
+    | none => some []
+    | some e => (listElems env e).bind (·.mapM strLit?)
+  let some outside := outside | throw s!"{base}.outside: not as asm_text_nasm_open declares it"
+  return { base, stem, fn, manifestSha, files, labels, fnLabels, outside }
 
 /-- The MANIFEST the code was read from: the one under `text/` whose SHA-256 is the one the
 `asm_text_nasm` line pins; and each file it lists, which must have the SHA-256 it gives. -/
@@ -394,17 +423,28 @@ structure Spec where
   sourceSha : String
   resultWidth : Nat
   result : Name
+  /-- The function can abort: hiss translates it to a `Hiss.Res` of its result. -/
+  errs : Bool
 
-/-- **The specification** of the code read from `dir`: goose-goose compiled `dir/<stem>.goose` to
-`dir/<stem>.asm`, whose first line names the function and its signature, and hiss translated the
-same source to `GooseAsm/Spec/<Stem>.lean`, whose first line says so. The function of that name in
-that module, with that signature, is the specification; the module imports Hiss alone. -/
+/-- The Goose source of the code read from `dir`: `dir/<dir's name>.goose`, from which goose-goose
+emitted each file of `dir`, named after its function. -/
+def sourceOf (dir : System.FilePath) : System.FilePath :=
+  dir / s!"{(dir.fileName.getD "")}.goose"
+
+/-- **The specification** of the code read from `dir/<stem>.asm`: goose-goose compiled `dir`'s Goose
+source (`sourceOf dir`) to files named after their functions, `<stem>.asm` the one whose first line
+names the function `<stem>` and its signature, and hiss translated the same source to
+`GooseAsm/Spec/<Dir>.lean`, whose first line says so. The function of that name in that module, with
+that signature (a `Hiss.Res` of the result type for a function that can abort), is the
+specification; the module imports Hiss alone. -/
 def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (Except String Spec) := do
-  let source := (dir / s!"{stem}.goose").toString
+  let source := (sourceOf dir).toString
   let asm := dir / s!"{stem}.asm"
   let some (fname, params, ret) := parseHeader (← firstLine asm)
     | return .error s!"{asm}: the first line is not goose-goose's '; goose-goose: f(...) -> t, ...'"
-  let module := (`GooseAsm.Spec).str (camel stem)
+  unless fname == stem do
+    return .error s!"{asm} holds {fname}, by its first line: each file is named after its function"
+  let module := (`GooseAsm.Spec).str (camel (dir.fileName.getD ""))
   let file := moduleFile module
   unless env.header.moduleNames.contains module do
     return .error s!"{module}: hiss's translation of {source} is not imported"
@@ -421,11 +461,12 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
   let some ps := params.mapM leanType? | return .error s!"{asm}: a type hiss's types do not name: {params}"
   let some r := leanType? ret | return .error s!"{asm}: a type hiss's types do not name: {ret}"
   let (as, res) := arrows d.type
-  unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a.isConstOf p) && res.isConstOf r do
-    return .error s!"{fn}'s type is not {fname}({", ".intercalate params}) -> {ret}, as goose-goose's header gives it"
+  let errs := res.isAppOfArity ``Hiss.Res 1 && res.appArg!.isConstOf r
+  unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a.isConstOf p) && (res.isConstOf r || errs) do
+    return .error s!"{fn}'s type is not {fname}({", ".intercalate params}) -> {ret}, as goose-goose's header gives it, nor -> Hiss.Res {r}"
   let some resultWidth := typeWidth? r | return .error s!"{fn}: no width for the result type {r}"
   return .ok { fn, module, file, fileSha := ← sha256File file, header, source,
-               sourceSha := ← sha256File source, resultWidth, result := r }
+               sourceSha := ← sha256File source, resultWidth, result := r, errs }
 
 /-- `UInt64.toBitVec (Reg64s.<r> (MachineData.regs t))`, a register read as a bit vector. -/
 def regBits (r : Name) (t : Expr) : Expr :=
@@ -518,8 +559,36 @@ def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option 
         return some s!"args: the equation for {f} is not `{← pp eq 0}` (its register {r}, as its type {ty} is passed)"
     return none
 
+/-- The equation `eqn` of a result: the low `w` bits of `rax` at the return `s` on its left, `w`
+from 8 to 64, and on its right, which reads no machine state, `value`'s bits (a `Bool` as the byte
+C passes), as many as `w` or zero- or sign-extended to `w`, `w` at least their width; `value? =
+none` for a hand-written routine, whose right side is any value of the ghost. -/
+def checkRaxEq (eqn t s : Expr) (value? : Option (Expr × Name × Nat)) : MetaM (Option String) := do
+  unless eqn.isAppOfArity ``Eq 3 do return some "the result is not an equation"
+  let args := eqn.getAppArgs
+  let ty ← whnfR args[0]!
+  let some w := (if ty.isAppOfArity ``BitVec 1 then natLit? ty.appArg! else none)
+    | return some "the result is not an equation of bit vectors of a numeral width"
+  unless 8 ≤ w && w ≤ 64 do return some s!"the result compares {w} bits of rax"
+  let (lhs, rhs) := (args[1]!, args[2]!)
+  unless ← withReducible (isDefEq lhs (← low w (regBits ``Kraken.X64.Reg64s.rax s))) do
+    return some s!"the result's left side is not the low {w} bits of rax at the return"
+  if rhs.containsFVar s.fvarId! || rhs.containsFVar t.fvarId! then
+    return some "the result's right side reads a machine state"
+  let some (value, result, n) := value? | return none
+  if w < n then return some s!"the result promises {w} bits of a {n}-bit value"
+  let bits ← if result == ``Bool then mkAppM ``UInt8.toBitVec #[← mkAppM ``Bool.toUInt8 #[value]]
+    else mkAppM (result ++ `toBitVec) #[value]
+  let candidates ← if w == n then pure #[bits] else
+    pure #[← mkAppM ``BitVec.setWidth #[mkNatLit w, bits], ← mkAppM ``BitVec.signExtend #[mkNatLit w, bits]]
+  for c in candidates do
+    if ← withReducible (isDefEq rhs c) then return none
+  return some s!"the result's right side is not `{← pp bits 0}` as {w} bits"
+
 /-- **The result**: `res` says that the low `w` bits of `rax` are the specification applied to the
 ghost's fields in order, `w` at least the width of the result type, extended (zero or sign) above it.
+For a specification that can abort, a `Hiss.Res`, `res` is `∃ v, spec fields = .ok v ∧` that
+equation of `v`: the return happens where hiss's function succeeds, and holds what it succeeds with.
 For a hand-written routine, the low bits of `rax` are a value of the ghost alone. -/
 def checkRes (env : Environment) (field : Expr) (ghost : Name) (spec? : Option Spec) :
     MetaM (Option String) := do
@@ -527,39 +596,73 @@ def checkRes (env : Environment) (field : Expr) (ghost : Name) (spec? : Option S
   let md := Expr.const ``Kraken.X64.MachineData []
   withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t => withLocalDeclD `s md fun s => do
     let body := expand env (field.beta #[x, t, s])
-    unless body.isAppOfArity ``Eq 3 do return some "res is not an equation"
-    let args := body.getAppArgs
-    let ty ← whnfR args[0]!
-    let some w := (if ty.isAppOfArity ``BitVec 1 then natLit? ty.appArg! else none)
-      | return some "res is not an equation of bit vectors of a numeral width"
-    unless 8 ≤ w && w ≤ 64 do return some s!"res compares {w} bits of rax"
-    let (lhs, rhs) := (args[1]!, args[2]!)
-    unless ← withReducible (isDefEq lhs (← low w (regBits ``Kraken.X64.Reg64s.rax s))) do
-      return some s!"res: the left side is not the low {w} bits of rax at the return"
-    if rhs.containsFVar s.fvarId! || rhs.containsFVar t.fvarId! then
-      return some "res: the right side reads a machine state"
-    let some sp := spec? | return none
-    if (rhs.find? (·.isConstOf sp.fn)).isNone then
-      return some s!"res does not name the specification {sp.fn}: a value written by hand in its place is not hiss's translation"
+    let some sp := spec? | return (← checkRaxEq body t s none).map (s!"res: {·}")
     let app := mkAppN (.const sp.fn []) (fields.map fun f => mkApp (.const (ghost ++ f) []) x)
-    let n := sp.resultWidth
-    if w < n then return some s!"res promises {w} bits of a {n}-bit result"
-    let bits ← if sp.result == ``Bool then mkAppM ``UInt8.toBitVec #[← mkAppM ``Bool.toUInt8 #[app]]
-      else mkAppM (sp.result ++ `toBitVec) #[app]
-    let candidates ← if w == n then pure #[bits] else
-      pure #[← mkAppM ``BitVec.setWidth #[mkNatLit w, bits], ← mkAppM ``BitVec.signExtend #[mkNatLit w, bits]]
-    for c in candidates do
-      if ← withReducible (isDefEq rhs c) then return none
-    return some s!"res: the right side is not the specification {sp.fn} of the ghost's fields, in order, as {w} bits"
+    unless sp.errs do
+      if (body.find? (·.isConstOf sp.fn)).isNone then
+        return some s!"res does not name the specification {sp.fn}: a value written by hand in its place is not hiss's translation"
+      return (← checkRaxEq body t s (some (app, sp.result, sp.resultWidth))).map
+        (s!"res, of the specification {sp.fn} of the ghost's fields, in order: {·}")
+    let shape := s!"∃ v : {sp.result}, {sp.fn} <the ghost's fields> = Except.ok v ∧ <the low bits of rax> = <v>"
+    unless body.isAppOfArity ``Exists 2 do
+      return some s!"res is not `{shape}`, for {sp.fn}, a Hiss.Res"
+    let .lam n ty b _ := body.appArg! | return some s!"res is not `{shape}`"
+    unless ty.isConstOf sp.result do return some s!"res: its value is of {← pp ty 0}, not {sp.result}"
+    withLocalDeclD n ty fun v => do
+      let cs := conjuncts (b.instantiate1 v)
+      let [c0, c1] := cs | return some s!"res has {cs.length} conjuncts under its ∃, not two: `{shape}`"
+      let ok ← mkAppOptM ``Except.ok #[mkConst ``Hiss.Abort, ty, v]
+      unless ← withReducible (isDefEq c0 (← mkEq app ok)) do
+        return some s!"res: `{← pp c0 0}` is not `{← pp (← mkEq app ok) 0}`: the specification {sp.fn} of the ghost's fields, in order, succeeding with the value"
+      return (← checkRaxEq c1 t s (some (v, sp.result, sp.resultWidth))).map (s!"res: {·}")
 
-/-- **No other way out**: `ends` is `False`. An `ends` outcome is a stop that need not return, nor
-restore the callee-saved registers, so a contract with one is a weaker claim. -/
-def checkEnds (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option String) := do
+/-- The panic outcome at the routine `r`, of the specification `sp` applied to the ghost's fields
+(`app`): its four conjuncts, `sp.fn <fields> = Except.error r.abort` (hiss's function aborts, as the
+routine stands for), `pc = label! r.label` (control at the routine's entry), and `EntryAligned s` and
+`s.df = false` (entered as System V enters a function: by a call from a stack aligned to 16, the
+direction flag clear). The routine takes no argument, so no argument register is named. -/
+def panicEnds (sp : Spec) (app : Expr) (r : PanicRoutine) (host pc s : Expr) :
+    MetaM (Array (Expr × String)) := do
+  let err ← mkAppOptM ``Except.error #[mkConst ``Hiss.Abort, mkConst sp.result, mkConst r.abort]
+  let lbl := mkApp2 (.const ``Kraken.Labels.label! [])
+    (mkApp (.const ``Kraken.X64.instLabelsOfHost []) (mkApp (.const ``X86WP.XHost.toHost []) host))
+    (mkStrLit r.label)
+  return #[(← mkEq app err, "hiss's function, of the ghost's fields in order, is the routine's abort"),
+    (← mkEq pc lbl, "control at the routine's entry"),
+    (mkApp (.const ``Kraken.X64.Stack.EntryAligned []) s, "the stack as a call from an aligned one leaves it"),
+    (← mkEq (mkApp (.const ``Kraken.X64.MachineData.df []) s) (.const ``Bool.false []), "the direction flag clear")]
+
+/-- **No other way out but the panic**: `ends` is `False`, or, for a specification that can abort (a
+`Hiss.Res`), exactly the panic outcome at a routine of `panicRoutines` (`panicEnds`) that a file of
+the code's set calls (`outside`, the names `asm_text_nasm_open` admits). An `ends` outcome is a stop
+that need not return, nor restore the callee-saved registers, so a contract with any other is a
+weaker claim: it fails. -/
+def checkEnds (env : Environment) (field : Expr) (ghost : Name) (spec? : Option Spec)
+    (outside : List String) (host : Expr) : MetaM (Option String) := do
   let md := Expr.const ``Kraken.X64.MachineData []
+  let fields := getStructureFields env ghost
   withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t =>
     withLocalDeclD `pc (.const ``Int64 []) fun pc => withLocalDeclD `s md fun s => do
-      unless ← withReducible (isDefEq (expand env (field.beta #[x, t, pc, s])) (.const ``False [])) do
-        return some "ends is not False: an ends outcome need not return or restore the callee-saved registers"
+      let body := expand env (field.beta #[x, t, pc, s])
+      if ← withReducible (isDefEq body (.const ``False [])) then return none
+      let fail := "ends is not False, nor the panic outcome: an ends outcome need not return or restore the callee-saved registers"
+      let some sp := spec? | return some s!"{fail} (a routine with no specification has no panic outcome)"
+      unless sp.errs do return some s!"{fail} ({sp.fn} cannot abort: it is not a Hiss.Res)"
+      let cs := conjuncts body
+      let [_, c1, _, _] := cs
+        | return some s!"{fail}: {cs.length} conjuncts, not the four of `{sp.fn} <the ghost's fields> = Except.error <abort> ∧ pc = label! \"<routine>\" ∧ EntryAligned s ∧ s.df = false`"
+      let app := mkAppN (.const sp.fn []) (fields.map fun f => mkApp (.const (ghost ++ f) []) x)
+      let mut found : Option PanicRoutine := none
+      for r in panicRoutines do
+        let es ← panicEnds sp app r host pc s
+        if ← withReducible (isDefEq c1 es[1]!.1) then found := some r
+      let some r := found
+        | return some s!"{fail}: `{← pp c1 0}` is not control at a panic routine of the audit's list ({", ".intercalate (panicRoutines.map (·.label))})"
+      unless outside.contains r.label do
+        return some s!"ends names {r.label}, which no file of the code's set calls (asm_text_nasm_open's outside list)"
+      for (c, e, what) in cs.zip (← panicEnds sp app r host pc s).toList do
+        unless ← withReducible (isDefEq c e) do
+          return some s!"ends: `{← pp c 0}` is not `{← pp e 0}`, {what}: the panic outcome at {r.label} is exactly that"
       return none
 
 /-! ## Writing the file -/
@@ -667,8 +770,11 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
       dir? := some (manifest.parent.getD ".")
       from_ := manifest.toString
     let some (.defnInfo pd) := env.find? p.fn | throwError "{p.fn}: not a definition"
-    out := out.push s!"  code: {s.code} := {p.fn}, read by asm_text_nasm from {from_}, sha256 {p.manifestSha}"
+    let reader := if p.outside.isEmpty then "asm_text_nasm" else "asm_text_nasm_open"
+    out := out.push s!"  code: {s.code} := {p.fn}, read by {reader} from {from_}, sha256 {p.manifestSha}"
     for (f, sha) in p.files do out := out.push s!"    {sha}  {f}"
+    unless p.outside.isEmpty do
+      out := out.push s!"    called outside the files: {", ".intercalate p.outside}"
     out := out.push s!"    {← pp pd.value 4}"
     if let some l := s.label then
       unless p.labels.contains l && p.fnLabels.contains l do
@@ -691,13 +797,13 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
   let isHand := handWritten.contains thm
   let mut spec? : Option Spec := none
   if let (some p, some dir) := (prog?, dir?) then
-    let hasSource ← (dir / s!"{p.stem}.goose").pathExists
+    let hasSource ← (sourceOf dir).pathExists
     if isHand then
       if hasSource then
-        errs := errs.push s!"on the audit's list of hand-written routines, but {dir}/{p.stem}.goose is its Goose source"
-      out := out.push s!"  spec: none, a hand-written routine: no {dir}/{p.stem}.goose beside {dir}/{p.stem}.asm, so res is written by hand (on the audit's list of hand-written routines)"
+        errs := errs.push s!"on the audit's list of hand-written routines, but {sourceOf dir} is its Goose source"
+      out := out.push s!"  spec: none, a hand-written routine: no Goose source {sourceOf dir} for {dir}/{p.stem}.asm, so res is written by hand (on the audit's list of hand-written routines)"
     else if !hasSource then
-      errs := errs.push s!"no Goose source {dir}/{p.stem}.goose, and not on the audit's list of hand-written routines"
+      errs := errs.push s!"no Goose source {sourceOf dir}, and not on the audit's list of hand-written routines"
     else match ← findSpec env dir p.stem with
       | .error e => errs := errs.push s!"spec: {e}"
       | .ok sp =>
@@ -718,7 +824,7 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
       checkGhostOnly env "pre" fields[0]! s.ghost true,
       checkGhostOnly env "acc" fields[5]! s.ghost false,
       checkArgs env fields[1]! s.ghost,
-      checkEnds env fields[4]! s.ghost]
+      checkEnds env fields[4]! s.ghost spec? ((prog?.map (·.outside)).getD []) host]
     for c in checks do
       if let some e ← c then errs := errs.push e
     if isHand || spec?.isSome then
@@ -745,6 +851,10 @@ def main : MetaM Unit := do
   out := out ++ #["", "== The convention: X86WP's Contract.Meets and the System V conditions it is made of", ""]
   for n in convention do
     out := out ++ (← printConst env n) ++ #[""]
+  out := out ++ #["== The panic routines an ends may name, each for the abort of hiss's it stands for", ""]
+  for r in panicRoutines do
+    out := out ++ #[s!"{r.label}: {r.abort}", s!"  {r.what}", ""]
+  out := out ++ (← printConst env ``Hiss.Res) ++ #[""]
   let mut errs := discoverErrs
   for thm in thms do
     let (lines, es) ← auditTheorem thm
