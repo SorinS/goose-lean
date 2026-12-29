@@ -33,6 +33,13 @@ fn absdiff_u32(a: u32, b: u32) -> u32 {
     return a - b;
 }
 
+// text/hash_rounds/hash_rounds.goose's function.
+fn hash_rounds(n: u64, h: u64) -> u64 {
+    var r = h;
+    for i in 0..n { r = r * 31 + 7; }
+    return r;
+}
+
 // text/grid_cell/grid_cell.goose's functions.
 fn grid_cell(i: u32, width: u32) -> u32 {
     let row = i / width;
@@ -109,6 +116,18 @@ fn main() {
     }
     print("absdiff_u32: ", proved::absdiff_u32_gg_function_1(3, 10, 0), " ", proved::absdiff_u32_gg_function_1(0, 0xffffffff, 0),
           "; 1000000 random inputs, ", abad, " differ");
+    var hbad = 0;
+    var hrounds: u64 = 0;
+    for i in 1000000 {
+        x = x ^ (x << 13); x = x ^ (x >> 7); x = x ^ (x << 17);
+        // up to 1023 rounds, and none every sixteenth time
+        let n = if i % 16 == 0 { 0 } else { x & 1023 };
+        let h = x >> 10;
+        if proved::hash_rounds_gg_function_1(n, h, 0) != hash_rounds(n, h) { hbad++; }
+        hrounds += n;
+    }
+    print("hash_rounds: ", proved::hash_rounds_gg_function_1(3, 1, 0), " ", proved::hash_rounds_gg_function_1(0, 5, 0),
+          "; 1000000 random inputs (", hrounds, " rounds), ", hbad, " differ");
     var gbad = 0;
     var gatbad = 0;
     for i in 1000000 {
@@ -126,5 +145,5 @@ fn main() {
           "; 1000000 random inputs, ", gbad, " differ");
     print("grid_cell_at: ", proved::grid_cell_gg_function_2(10, 3, 0x00020005, 0),
           "; 1000000 random inputs, ", gatbad, " differ");
-    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 || gbad != 0 || gatbad != 0 { exit(1); }
+    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 || hbad != 0 || gbad != 0 || gatbad != 0 { exit(1); }
 }

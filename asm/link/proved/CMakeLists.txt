@@ -10,7 +10,7 @@ if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^
 endif()
 enable_language(C ASM_NASM)
 set(files ../../text/add3.asm)
-foreach(name qr_step well_known_port clamp_i16 absdiff_u32)
+foreach(name qr_step well_known_port clamp_i16 absdiff_u32 hash_rounds)
     set(file ../../text/${name}/${name}.asm)
     list(APPEND files ${file})
     # goose-goose names each function it emits by its specialization, and

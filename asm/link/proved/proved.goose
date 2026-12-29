@@ -12,6 +12,8 @@ extern fn well_known_port_gg_function_1(port: u16, base: i64) -> bool;
 extern fn clamp_i16_gg_function_1(x: i16, lo: i16, hi: i16, base: i64) -> i16;
 // GooseAsm/AbsdiffU32.lean: rax = absdiff_u32(a, b).
 extern fn absdiff_u32_gg_function_1(a: u32, b: u32, base: i64) -> u32;
+// GooseAsm/HashRounds.lean: rax = hash_rounds(n, h), a loop of n rounds.
+extern fn hash_rounds_gg_function_1(n: u64, h: u64, base: i64) -> u64;
 // GooseAsm/GridCell.lean: rax = grid_cell(i, width); a zero width enters the
 // panic routine, panic.c's grid_cell_gg_asm_division_by_zero, which exits.
 extern fn grid_cell_gg_function_1(i: u32, width: u32, base: i64) -> u32;
