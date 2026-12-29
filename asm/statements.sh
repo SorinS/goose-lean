@@ -2,7 +2,8 @@
 # Writes statements.txt: what every *_meets_code theorem of GooseAsm claims, as
 # Lean elaborates it (Statements.lean), with checks of each claim's shape. A
 # change to statements.txt is a change of what is proved: review it, and commit
-# it together with the change that made it. Run after lake build.
+# it together with the change that made it. It reads the built modules, so it
+# runs lake build first (its log shown only if it fails).
 #
 #   ./statements.sh            writes statements.txt
 #   ./statements.sh --check    fails if statements.txt is not what the theorems
@@ -11,10 +12,13 @@
 #                              statements.txt (needs no Lean)
 set -e
 cd "$(dirname "$0")"
+build() { log=$(lake build 2>&1) || { echo "$log" >&2; exit 1; }; }
 case "${1:-}" in
 "")
+    build
     lake env lean Statements.lean ;;
 --check)
+    build
     tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
     status=0
     STATEMENTS_OUT=$tmp lake env lean Statements.lean || status=$?

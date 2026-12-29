@@ -264,47 +264,76 @@ structure Shape where
   /-- Whether the contract takes the host (`[XHost]`), as one whose `acc` names `WrOK` would. -/
   contractTakesHost : Bool
   ghost : Name
-  reserve : Nat
-  label : String
+  reserve : Option Nat
+  label : Option String
 
 /-- **The shape**: `∀ [XHost] {k : Nat}, XInfixAt code k → Contract.Meets C d (label! "<f>")`, with one
 hypothesis, the placement, and nothing else: `code` and `C` constants of the theorem's module, `C`'s
 ghost a structure of that module, `d` a numeral below `maxReserve`, and the entry a label of the
-host's program. -/
-def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) : Except String Shape := do
-  unless ci.levelParams.isEmpty do throw "universe parameters"
-  let .forallE _ hostTy b1 .instImplicit := ci.type | throw "the first binder must be [X86WP.XHost]"
-  unless hostTy.isConstOf ``X86WP.XHost do throw "the first binder must be [X86WP.XHost]"
-  let .forallE _ natTy b2 .implicit := b1 | throw "the second binder must be {k : Nat}"
-  unless natTy.isConstOf ``Nat do throw "the second binder must be {k : Nat}"
-  let .forallE _ hkTy body .default := b2
-    | throw "the third binder must be (hk : X86WP.XInfixAt code k), and the only hypothesis"
-  let code ← match hkTy.getAppFn, hkTy.getAppArgs with
-    | .const ``X86WP.XInfixAt [], #[.bvar 1, .const c [], .bvar 0] => pure c
-    | _, _ => throw "the third binder must be (hk : X86WP.XInfixAt code k), code a constant, and the only hypothesis"
-  if body.isForall then throw "a hypothesis after (hk : X86WP.XInfixAt code k): the placement is the only one"
-  let (ghostE, c, d, entry) ← match body.getAppFn, body.getAppArgs with
-    | .const ``X86WP.Mech.Contract.Meets [], #[g, .bvar 2, c, d, e] => pure (g, c, d, e)
-    | _, _ => throw "the conclusion must be X86WP.Mech.Contract.Meets C d entry, on the theorem's host"
-  let (contract, takesHost) ← match c with
-    | .const n [] => pure (n, false)
-    | .app (.const n []) (.bvar 2) => pure (n, true)
-    | _ => throw "the contract must be a constant: its definition"
-  let .const ghost [] := ghostE | throw "the contract's ghost type must be a structure"
-  let some reserve := natLit? d | throw "the stack reservation must be a numeral"
-  unless reserve < maxReserve do
-    throw s!"the stack reservation {reserve} is not below {maxReserve}: from 2^64 up every contract is met (Contract.Meets.of_large)"
-  let label ← match entry.getAppFn, entry.getAppArgs with
-    | .const ``Kraken.Labels.label! [], #[inst, .lit (.strVal s)] =>
-      unless inst == mkApp (.const ``Kraken.X64.instLabelsOfHost [])
-          (mkApp (.const ``X86WP.XHost.toHost []) (.bvar 2)) do
-        throw "the entry must be a label of the host's program (Kraken.X64.instLabelsOfHost)"
-      pure s
-    | _, _ => throw "the entry must be (Kraken.Labels.label! \"<function>\")"
-  for (what, n) in [("code", code), ("contract", contract), ("ghost type", ghost)] do
-    unless moduleOf env n == moduleOf env thm do throw s!"the {what} {n} is not of the theorem's module"
-  unless isStructure env ghost do throw s!"the ghost type {ghost} is not a structure"
-  return { code, contract, contractTakesHost := takesHost, ghost, reserve, label }
+host's program. Returns what the type names, and how it departs from the shape: a theorem is read
+as far as it can be (past an extra hypothesis, say), so that the file shows the change alone; it
+cannot be without its conclusion, the contract and the placement. -/
+def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) :
+    MetaM (Except String (Shape × Array String)) :=
+  forallTelescope ci.type fun xs body => do
+    let mut errs := #[]
+    unless ci.levelParams.isEmpty do errs := errs.push "universe parameters"
+    let (ghostE, inst, c, d, entry) ← match body.getAppFn, body.getAppArgs with
+      | .const ``X86WP.Mech.Contract.Meets [], #[g, i, c, d, e] => pure (g, i, c, d, e)
+      | _, _ => return .error "the conclusion must be X86WP.Mech.Contract.Meets C d entry"
+    let (contract, takesHost) ← match c with
+      | .const n [] => pure (n, false)
+      | .app (.const n []) i => if i == inst then pure (n, true) else
+          return .error "the contract must be a constant, its definition, on the theorem's host"
+      | _ => return .error "the contract must be a constant: its definition"
+    let .const ghost [] := ghostE | return .error "the contract's ghost type must be a structure"
+    -- the placement: the hypothesis `XInfixAt code k`
+    let mut placement := none
+    for x in xs do
+      let ty ← inferType x
+      if let (.const ``X86WP.XInfixAt [], #[_, .const cn [], _]) := (ty.getAppFn, ty.getAppArgs) then
+        if placement.isNone then placement := some (cn, x, ty)
+    let some (code, hk, hkTy) := placement
+      | return .error "no placement (hk : X86WP.XInfixAt code k), code a constant"
+    -- the binders: `[inst : XHost] {k : Nat} (hk : XInfixAt code k)`, nothing else
+    let bi (x : Expr) : MetaM BinderInfo := return (← x.fvarId!.getDecl).binderInfo
+    let ok ← if h : xs.size = 3 then do
+        let (x0, x1, x2) := (xs[0], xs[1], xs[2])
+        pure (x0 == inst && (← inferType x0).isConstOf ``X86WP.XHost && (← bi x0) == .instImplicit &&
+          (← inferType x1).isConstOf ``Nat && (← bi x1) == .implicit &&
+          x2 == hk && (← bi x2) == .default && hkTy.getAppArgs == #[inst, .const code [], x1])
+      else pure false
+    unless ok do
+      let mut others := #[]
+      for x in xs do
+        let d ← x.fvarId!.getDecl
+        unless x == inst || x == hk || (d.type.isConstOf ``Nat && hkTy.getAppArgs.back? == some x) do
+          others := others.push s!"({d.userName} : {← pp d.type 0})"
+      if others.isEmpty then
+        errs := errs.push "the binders must be [inst : X86WP.XHost] {k : Nat} (hk : X86WP.XInfixAt code k), in this order and these kinds"
+      else
+        errs := errs.push s!"hypotheses beyond the placement: {" ".intercalate others.toList}; the placement (hk : X86WP.XInfixAt code k) is the only one"
+    unless inst.isFVar && xs.contains inst do errs := errs.push "the conclusion is not on the theorem's host"
+    let reserve := natLit? d
+    match reserve with
+    | none => errs := errs.push "the stack reservation must be a numeral"
+    | some r =>
+      unless r < maxReserve do
+        errs := errs.push s!"the stack reservation {r} is not below {maxReserve}: from 2^64 up every contract is met (Contract.Meets.of_large)"
+    let label ← match entry.getAppFn, entry.getAppArgs with
+      | .const ``Kraken.Labels.label! [], #[li, .lit (.strVal s)] =>
+        if li == mkApp (.const ``Kraken.X64.instLabelsOfHost []) (mkApp (.const ``X86WP.XHost.toHost []) inst) then
+          pure (some s)
+        else
+          errs := errs.push "the entry must be a label of the host's program (Kraken.X64.instLabelsOfHost)"
+          pure none
+      | _, _ =>
+        errs := errs.push "the entry must be (Kraken.Labels.label! \"<function>\")"
+        pure none
+    for (what, n) in [("code", code), ("contract", contract), ("ghost type", ghost)] do
+      unless moduleOf env n == moduleOf env thm do errs := errs.push s!"the {what} {n} is not of the theorem's module"
+    unless isStructure env ghost do return .error s!"the ghost type {ghost} is not a structure"
+    return .ok ({ code, contract, contractTakesHost := takesHost, ghost, reserve, label }, errs)
 
 /-- The code a theorem places, as `asm_text_nasm` declared it. -/
 structure Prog where
@@ -560,7 +589,8 @@ def depLines : IO (Array String) := do
     ls := ls.push s!"{name}: {url} @ {rev}{sub}"
   return out ++ ls.qsort (· < ·)
 
-/-- Everything about one theorem: its lines in the file, and what failed. -/
+/-- Everything about one theorem: its lines in the file, and what failed. A part that cannot be
+read is left out, with its error, and the others are still written. -/
 def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
   -- the theorem's host, for a contract that takes it
   withLocalDecl `inst .instImplicit (.const ``X86WP.XHost []) fun host => do
@@ -570,27 +600,34 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
   let mut out := #[s!"== theorem {thm}", "", s!"  module: {m} ({moduleFile m})", "  type:",
     s!"    {← pp ci.type 4}"]
   let mut errs : Array String := #[]
-  -- axioms
-  let ax := (← collectAxioms thm).qsort (·.toString < ·.toString)
-  for a in ax do
+  for a in (← collectAxioms thm).qsort (·.toString < ·.toString) do
     unless standardAxioms.contains a do errs := errs.push s!"rests on the axiom {a}, not one of Lean's standard ones"
-  let s ← match checkShape env thm ci with
-    | .ok s => pure s
+  let (s, shapeErrs) ← match ← checkShape env thm ci with
+    | .ok r => pure r
     | .error e => return (out, errs.push s!"shape: {e}")
-  -- the code
-  let p ← match readProg env s.code with
-    | .ok p => pure p
-    | .error e => return (out, errs.push s!"code: {e}")
-  let manifest ← match ← checkFiles p with
-    | .ok m => pure m
-    | .error e => return (out, errs.push s!"code: {e}")
-  unless p.labels.contains s.label && p.fnLabels.contains s.label do
-    errs := errs.push s!"the entry label {s.label} is not a function label of {s.code}"
-  let some (.defnInfo pd) := env.find? p.fn | throwError "{p.fn}: not a definition"
-  out := out ++ #[
-    s!"  code: {s.code} := {p.fn}, read by asm_text_nasm from {manifest}, sha256 {p.manifestSha}"]
-  for (f, sha) in p.files do out := out.push s!"    {sha}  {f}"
-  out := out ++ #[s!"    {← pp pd.value 4}", s!"  entry: label {s.label}, stack reservation {s.reserve}"]
+  errs := errs ++ shapeErrs.map (s!"shape: {·}")
+  -- the code, and the MANIFEST it was read from
+  let mut prog? : Option Prog := none
+  let mut dir? : Option System.FilePath := none
+  match readProg env s.code with
+  | .error e => errs := errs.push s!"code: {e}"
+  | .ok p =>
+    prog? := some p
+    let mut from_ := "a MANIFEST not found"
+    match ← checkFiles p with
+    | .error e => errs := errs.push s!"code: {e}"
+    | .ok manifest =>
+      dir? := some (manifest.parent.getD ".")
+      from_ := manifest.toString
+    let some (.defnInfo pd) := env.find? p.fn | throwError "{p.fn}: not a definition"
+    out := out.push s!"  code: {s.code} := {p.fn}, read by asm_text_nasm from {from_}, sha256 {p.manifestSha}"
+    for (f, sha) in p.files do out := out.push s!"    {sha}  {f}"
+    out := out.push s!"    {← pp pd.value 4}"
+    if let some l := s.label then
+      unless p.labels.contains l && p.fnLabels.contains l do
+        errs := errs.push s!"the entry label {l} is not a function label of {s.code}"
+  let show_ {α} [ToString α] (o : Option α) : String := (o.map toString).getD "(not a literal)"
+  out := out.push s!"  entry: label {show_ s.label}, stack reservation {show_ s.reserve}"
   -- the contract
   let some cci := env.find? s.contract | throwError "{s.contract}: unknown"
   out := out.push s!"  contract: {s.contract} : {← pp cci.type 4}"
@@ -598,47 +635,48 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
   for f in getStructureFields env s.ghost do
     let some (.defnInfo fd) := env.find? (s.ghost ++ f) | throwError "{s.ghost ++ f}: not a projection"
     out := out.push s!"      {f} : {← pp (arrows fd.type).2 8}"
-  let fields ← try contractFields env s host
-    catch e => return (out, errs.push s!"contract: {← e.toMessageData.toString}")
-  for (name, v) in #["pre", "args", "post", "res", "ends", "acc"].zip fields do
-    out := out.push s!"    {name} :=\n      {← pp v 6}"
+  let fields? ← try some <$> contractFields env s host
+    catch e => errs := errs.push s!"contract: {← e.toMessageData.toString}"; pure none
+  if let some fields := fields? then
+    for (name, v) in #["pre", "args", "post", "res", "ends", "acc"].zip fields do
+      out := out.push s!"    {name} :=\n      {← pp v 6}"
   -- the specification
-  let dir := manifest.parent.getD "."
-  let hasSource ← (dir / s!"{p.stem}.goose").pathExists
   let isHand := handWritten.contains thm
-  let spec? ← if isHand then
+  let mut spec? : Option Spec := none
+  if let (some p, some dir) := (prog?, dir?) then
+    let hasSource ← (dir / s!"{p.stem}.goose").pathExists
+    if isHand then
       if hasSource then
         errs := errs.push s!"on the audit's list of hand-written routines, but {dir}/{p.stem}.goose is its Goose source"
       out := out.push s!"  spec: none, a hand-written routine: no {dir}/{p.stem}.goose beside {dir}/{p.stem}.asm, so res is written by hand (on the audit's list of hand-written routines)"
-      pure none
     else if !hasSource then
       errs := errs.push s!"no Goose source {dir}/{p.stem}.goose, and not on the audit's list of hand-written routines"
-      pure none
     else match ← findSpec env dir p.stem with
-      | .ok sp => do
+      | .error e => errs := errs.push s!"spec: {e}"
+      | .ok sp =>
         let some (.defnInfo sd) := env.find? sp.fn | throwError "{sp.fn}: unknown"
         out := out ++ #[
           s!"  spec: {sp.fn}, from {sp.module} ({sp.file}), sha256 {sp.fileSha}",
           s!"    {sp.header}",
           s!"    source: {sp.source}, sha256 {sp.sourceSha}",
           s!"    def {sp.fn} : {← pp sd.type 6} :=", s!"      {← pp sd.value 6}"]
-        pure (some sp)
-      | .error e => errs := errs.push s!"spec: {e}"; pure none
+        spec? := some sp
   -- the checks of the fields
-  let specFn := spec?.map (·.fn)
-  let checks : Array (MetaM (Option String)) := #[
-    checkAssumption env "pre" fields[0]! s.ghost specFn,
-    checkAssumption env "args" fields[1]! s.ghost specFn,
-    checkAssumption env "acc" fields[5]! s.ghost specFn,
-    checkArgs env fields[1]! s.ghost,
-    checkEnds env fields[4]! s.ghost]
-  for c in checks do
-    if let some e ← c then errs := errs.push e
-  if isHand || spec?.isSome then
-    if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
+  if let some fields := fields? then
+    let specFn := spec?.map (·.fn)
+    let checks : Array (MetaM (Option String)) := #[
+      checkAssumption env "pre" fields[0]! s.ghost specFn,
+      checkAssumption env "args" fields[1]! s.ghost specFn,
+      checkAssumption env "acc" fields[5]! s.ghost specFn,
+      checkArgs env fields[1]! s.ghost,
+      checkEnds env fields[4]! s.ghost]
+    for c in checks do
+      if let some e ← c then errs := errs.push e
+    if isHand || spec?.isSome then
+      if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
   -- the rest of GooseAsm that the statement depends on, if anything
-  let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name, p.fn] ++
-    (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
+  let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name] ++
+    (prog?.map (·.fn)).toList ++ (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
   let mut seen : NameSet := {}
   let mut todo := ci.type.getUsedConstants.toList
   let mut extra := #[]
@@ -649,7 +687,8 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
     seen := seen.insert n
     let some m := moduleOf env n | continue
     unless (`GooseAsm).isPrefixOf m && !((`GooseAsm.Spec).isPrefixOf m) do continue
-    if n == p.fn then continue
+    -- the code is printed above, as its program
+    if prog?.any (·.fn == n) then continue
     unless known.contains n do extra := extra.push n
     if let some c := env.find? n then
       todo := todo ++ c.type.getUsedConstants.toList ++ ((c.value?.map (·.getUsedConstants.toList)).getD [])
