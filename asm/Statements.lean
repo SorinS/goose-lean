@@ -290,13 +290,18 @@ structure Shape where
   ghost : Name
   reserve : Option Nat
   label : Option String
+  /-- The codes placed beside the theorem's own: its callees', each the code of another theorem. -/
+  callees : Array Name := #[]
 
 /-- **The shape**: `∀ [XHost] {k : Nat}, XInfixAt code k → Contract.Meets C d (label! "<f>")`, with one
 hypothesis, the placement, and nothing else: `code` and `C` constants of the theorem's module, `C`'s
 ghost a structure of that module, `d` a numeral below `maxReserve`, and the entry a label of the
-host's program. Returns what the type names, and how it departs from the shape: a theorem is read
-as far as it can be (past an extra hypothesis, say), so that the file shows the change alone; it
-cannot be without its conclusion, the contract and the placement. -/
+host's program. A theorem about code that calls proved code places that code too, one more `Nat`
+and placement for each callee: `∀ [XHost] {k k' : Nat}, XInfixAt code k → XInfixAt Callee.code k' →
+...`, each a constant (the callees' checks are `auditTheorem`'s). Returns what the type names, and
+how it departs from the shape: a theorem is read as far as it can be (past an extra hypothesis,
+say), so that the file shows the change alone; it cannot be without its conclusion, the contract and
+the placement. -/
 def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) :
     MetaM (Except String (Shape × Array String)) :=
   forallTelescope ci.type fun xs body => do
@@ -311,32 +316,41 @@ def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) :
           return .error "the contract must be a constant, its definition, on the theorem's host"
       | _ => return .error "the contract must be a constant: its definition"
     let .const ghost [] := ghostE | return .error "the contract's ghost type must be a structure"
-    -- the placement: the hypothesis `XInfixAt code k`
-    let mut placement := none
+    -- the placements: `XInfixAt code k`, the theorem's code, then one of each callee's code
+    let mut placements : Array (Name × Expr × Expr) := #[]
     for x in xs do
       let ty ← inferType x
       if let (.const ``X86WP.XInfixAt [], #[_, .const cn [], _]) := (ty.getAppFn, ty.getAppArgs) then
-        if placement.isNone then placement := some (cn, x, ty)
-    let some (code, hk, hkTy) := placement
+        placements := placements.push (cn, x, ty)
+    let some (code, _, _) := placements[0]?
       | return .error "no placement (hk : X86WP.XInfixAt code k), code a constant"
-    -- the binders: `[inst : XHost] {k : Nat} (hk : XInfixAt code k)`, nothing else
+    let callees := (placements.extract 1 placements.size).map (·.1)
+    -- the binders: `[inst : XHost]`, a `Nat` for each placement, then the placements, each on its
+    -- `Nat` in order: `{k : Nat} (hk : XInfixAt code k)`, with `{k'} (hk' : XInfixAt Callee.code k')`
+    -- for each callee; nothing else
     let bi (x : Expr) : MetaM BinderInfo := return (← x.fvarId!.getDecl).binderInfo
-    let ok ← if h : xs.size = 3 then do
-        let (x0, x1, x2) := (xs[0], xs[1], xs[2])
-        pure (x0 == inst && (← inferType x0).isConstOf ``X86WP.XHost && (← bi x0) == .instImplicit &&
-          (← inferType x1).isConstOf ``Nat && (← bi x1) == .implicit &&
-          x2 == hk && (← bi x2) == .default && hkTy.getAppArgs == #[inst, .const code [], x1])
+    let n := placements.size
+    let ok ← if xs.size == 1 + 2 * n then do
+        let x0 := xs[0]!
+        let mut ok := x0 == inst && (← inferType x0).isConstOf ``X86WP.XHost && (← bi x0) == .instImplicit
+        for j in [0:n] do
+          let kj := xs[1 + j]!
+          let (cj, hj, tyj) := placements[j]!
+          ok := ok && (← inferType kj).isConstOf ``Nat && (← bi kj) == .implicit &&
+            xs[1 + n + j]! == hj && (← bi hj) == .default && tyj.getAppArgs == #[inst, .const cj [], kj]
+        pure ok
       else pure false
     unless ok do
       let mut others := #[]
       for x in xs do
         let d ← x.fvarId!.getDecl
-        unless x == inst || x == hk || (d.type.isConstOf ``Nat && hkTy.getAppArgs.back? == some x) do
+        unless x == inst || placements.any (·.2.1 == x) ||
+            (d.type.isConstOf ``Nat && placements.any (·.2.2.getAppArgs.back? == some x)) do
           others := others.push s!"({d.userName} : {← pp d.type 0})"
       if others.isEmpty then
-        errs := errs.push "the binders must be [inst : X86WP.XHost] {k : Nat} (hk : X86WP.XInfixAt code k), in this order and these kinds"
+        errs := errs.push "the binders must be [inst : X86WP.XHost] {k : Nat} (hk : X86WP.XInfixAt code k), with a Nat and a placement more for each callee's code ({k k' : Nat} (hk : X86WP.XInfixAt code k) (hk' : X86WP.XInfixAt Callee.code k')), in this order and these kinds"
       else
-        errs := errs.push s!"hypotheses beyond the placement: {" ".intercalate others.toList}; the placement (hk : X86WP.XInfixAt code k) is the only one"
+        errs := errs.push s!"hypotheses beyond the placements: {" ".intercalate others.toList}; the placement (hk : X86WP.XInfixAt code k) is the only one, with one of each callee's code"
     unless inst.isFVar && xs.contains inst do errs := errs.push "the conclusion is not on the theorem's host"
     let reserve := natLit? d
     match reserve with
@@ -357,7 +371,7 @@ def checkShape (env : Environment) (thm : Name) (ci : ConstantInfo) :
     for (what, n) in [("code", code), ("contract", contract), ("ghost type", ghost)] do
       unless moduleOf env n == moduleOf env thm do errs := errs.push s!"the {what} {n} is not of the theorem's module"
     unless isStructure env ghost do return .error s!"the ghost type {ghost} is not a structure"
-    return .ok ({ code, contract, contractTakesHost := takesHost, ghost, reserve, label }, errs)
+    return .ok ({ code, contract, contractTakesHost := takesHost, ghost, reserve, label, callees }, errs)
 
 /-- The code a theorem places, as `asm_text_nasm` declared it. -/
 structure Prog where
@@ -372,6 +386,8 @@ structure Prog where
   fnLabels : List String
   /-- The functions outside the file set that its files call (`asm_text_nasm_open`'s list). -/
   outside : List String
+  /-- The labels the code calls. -/
+  calls : List String
 
 def readProg (env : Environment) (code : Name) : Except String Prog := do
   let some (.defnInfo d) := env.find? code | throw s!"{code} is not a definition"
@@ -394,7 +410,10 @@ def readProg (env : Environment) (code : Name) : Except String Prog := do
     | none => some []
     | some e => (listElems env e).bind (·.mapM strLit?)
   let some outside := outside | throw s!"{base}.outside: not as asm_text_nasm_open declares it"
-  return { base, stem, fn, manifestSha, files, labels, fnLabels, outside }
+  let calls := dirs.filterMap fun e =>
+    (e.find? (·.isAppOfArity ``Kraken.X64.Operation.call 2)).bind fun c =>
+      (c.find? fun x => (strLit? x).isSome).bind strLit?
+  return { base, stem, fn, manifestSha, files, labels, fnLabels, outside, calls }
 
 /-- The MANIFEST the code was read from: the one under `text/` whose SHA-256 is the one the
 `asm_text_nasm` line pins; and each file it lists, which must have the SHA-256 it gives. -/
@@ -741,7 +760,8 @@ def alsoOfGooseAsm (env : Environment) (thm : Name) (known stop : List Name) : M
 
 /-- Everything about one theorem: its lines in the file, and what failed. A part that cannot be
 read is left out, with its error, and the others are still written. -/
-def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
+def auditTheorem (codes : Std.HashMap Name (Name × Option String)) (thm : Name) :
+    MetaM (Array String × Array String) :=
   -- the theorem's host, for a contract that takes it
   withLocalDecl `inst .instImplicit (.const ``X86WP.XHost []) fun host => do
   let env ← getEnv
@@ -781,6 +801,25 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
         errs := errs.push s!"the entry label {l} is not a function label of {s.code}"
   let show_ {α} [ToString α] (o : Option α) : String := (o.map toString).getD "(not a literal)"
   out := out.push s!"  entry: label {show_ s.label}, stack reservation {show_ s.reserve}"
+  -- the callees: each placed code another theorem's, of the code's own reading, whose entry it calls
+  for c in s.callees do
+    match codes[c]? with
+    | none =>
+      errs := errs.push s!"shape: the placement of {c}, the code of no *_meets_code theorem: beside its own code, a theorem places only a proved callee's"
+    | some (t, l?) =>
+      let l := l?.getD "(none)"
+      out := out.push s!"  callee: {t}, entry {l}: its code {c} placed beside the code, which calls it"
+      if t == thm then errs := errs.push s!"shape: {c}, the theorem's own code, placed twice"
+      if let some p := prog? then
+        match readProg env c with
+        | .error e => errs := errs.push s!"callee {t}: {e}"
+        | .ok cp =>
+          unless cp.base == p.base do
+            errs := errs.push s!"callee {t}: its code is read by {cp.base}, not by the code's reading {p.base}: a callee's code is of the code's own file set"
+        unless (l?.map p.calls.contains).getD false do
+          errs := errs.push s!"callee {t}: the code does not call its entry {l}"
+  unless s.callees.toList.eraseDups.length == s.callees.size do
+    errs := errs.push "shape: a callee's code placed twice"
   -- the contract
   let some cci := env.find? s.contract | throwError "{s.contract}: unknown"
   out := out.push s!"  contract: {s.contract} : {← pp cci.type 4}"
@@ -830,7 +869,7 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
     if isHand || spec?.isSome then
       if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
   -- the rest of GooseAsm that the statement depends on, if anything
-  let code := (prog?.map (·.fn)).toList
+  let code := (prog?.map (·.fn)).toList ++ s.callees.toList
   let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name] ++
     code ++ (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
   out := out ++ (← alsoOfGooseAsm env thm known code)
@@ -855,9 +894,14 @@ def main : MetaM Unit := do
   for r in panicRoutines do
     out := out ++ #[s!"{r.label}: {r.abort}", s!"  {r.what}", ""]
   out := out ++ (← printConst env ``Hiss.Res) ++ #[""]
+  -- each theorem's code and entry, for the callees' placements
+  let mut codes : Std.HashMap Name (Name × Option String) := {}
+  for thm in thms do
+    let some ci := env.find? thm | continue
+    if let .ok (sh, _) ← checkShape env thm ci then codes := codes.insert sh.code (thm, sh.label)
   let mut errs := discoverErrs
   for thm in thms do
-    let (lines, es) ← auditTheorem thm
+    let (lines, es) ← auditTheorem codes thm
     out := out ++ lines ++ #[""]
     errs := errs ++ es.map (s!"{thm}: {·}")
   out := out.push "== Checks"
