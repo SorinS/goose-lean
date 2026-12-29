@@ -1,4 +1,5 @@
 // The proved NASM files themselves, not copies: text/add3.asm and
-// text/qr_step/qr_step.asm, as their MANIFESTs pin them, assembled by CMake's
-// NASM support (CMakeLists.txt beside this file). x86-64 Linux only.
+// text/<name>/<name>.asm for each of goose-goose's, as their MANIFESTs pin
+// them, assembled by CMake's NASM support (CMakeLists.txt beside this file).
+// x86-64 Linux only.
 cmake_target = "proved";

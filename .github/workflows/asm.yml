@@ -56,7 +56,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q nasm
           nasm -v
-      - name: The proved add3.asm and qr_step.asm, assembled by nasm, against Goose's own code
+      - name: The proved NASM files, assembled by nasm, against Goose's own code
         run: |
           goose build -o t main.goose && ./t
           # The objects carry .note.GNU-stack (proved/CMakeLists.txt): the

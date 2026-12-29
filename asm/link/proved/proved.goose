@@ -1,7 +1,14 @@
 // The routines proved in GooseAsm/, linked from the files the proofs read.
 namespace proved;
 extern fn add3(a: u64) -> u64;   // GooseAsm/Add3.lean: rax = rdi + 3
-// GooseAsm/QrStep.lean: rax = qr_step(a, b, d), hiss's translation. goose-goose
-// names it by its specialization and gives every function a trailing frame
-// base, which this one ignores.
-extern fn gg_function_1(a: u32, b: u32, d: u32, base: i64) -> u32;
+// goose-goose names each function by its specialization, gg_function_1 in each
+// of these files, which CMakeLists.txt prefixes with the file's name, and gives
+// every function a trailing frame base, which these ignore.
+// GooseAsm/QrStep.lean: rax = qr_step(a, b, d), hiss's translation.
+extern fn qr_step_gg_function_1(a: u32, b: u32, d: u32, base: i64) -> u32;
+// GooseAsm/WellKnownPort.lean: al = well_known_port(port).
+extern fn well_known_port_gg_function_1(port: u16, base: i64) -> bool;
+// GooseAsm/ClampI16.lean: ax = clamp_i16(x, lo, hi).
+extern fn clamp_i16_gg_function_1(x: i16, lo: i16, hi: i16, base: i64) -> i16;
+// GooseAsm/AbsdiffU32.lean: rax = absdiff_u32(a, b).
+extern fn absdiff_u32_gg_function_1(a: u32, b: u32, base: i64) -> u32;
