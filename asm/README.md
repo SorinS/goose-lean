@@ -33,11 +33,11 @@ each tool that needs it:
    it against Goose's own code. Another assembler can take nasm's place
    through `ASM_NASM` (goose-asm, once it writes ELF).
 
-nasm encodes every line of both files as written: Doppio's decoder reads
-each line's bytes, from nasm 3.02 at its default optimization and at `-O0`,
-back as the instruction the reader gives, and nasm 2.14.02 writes the same
-bytes. A check of a binary against the proved program is Graken's next step
-(A5).
+nasm encodes every line of the five files as written: Doppio's decoder (as
+Graken 97fb504 extends it with the rotates cec3999's lacks) reads each
+line's bytes, from nasm 3.02 at its default optimization and at `-O0`, back
+as the instruction the reader gives, and nasm 2.14.02 writes the same bytes.
+A check of a binary against the proved program is Graken's next step (A5).
 
 - `text/`: the assembly the proofs are about, in NASM syntax. Each
   `MANIFEST` pins its files by SHA-256, and `allowed-instructions.tsv` is
@@ -60,27 +60,77 @@ bytes. A check of a binary against the proved program is Graken's next step
   returns hiss's `qr_step` in `rax`, assuming only the low halves of the
   argument registers, as SysV allows: the code does not extend them, and its
   32-bit results depend only on the low halves.
+- `GooseAsm/WellKnownPort.lean`, `GooseAsm/ClampI16.lean` and
+  `GooseAsm/AbsdiffU32.lean`: B2.1's proof pilot, three functions with
+  control flow that goose-goose d19ab72 moves to assembly under its
+  eligibility rule (not only with `--all`), each from its own
+  `text/<name>/<name>.goose`, as qr_step is:
+  - `well_known_port(port: u16) -> bool`, `port < 1024`: `xor eax, eax`,
+    `cmp edi, 1024`, `setb al`, `ret`, a comparison kept as a value.
+    `well_known_port_meets_code`: hiss's `well_known_port` is the low 8 bits
+    of `rax`, 0 or 1.
+  - `clamp_i16(x: i16, lo: i16, hi: i16) -> i16`, two early returns: `cmp
+    edi, edx`, `cmovle edx, edi`, `cmp edi, esi`, `cmovl edx, esi`, `mov eax,
+    edx`, `ret`, two selects. `clamp_i16_meets_code`: hiss's `clamp_i16` is
+    the low 16 bits of `rax`.
+  - `absdiff_u32(a: u32, b: u32) -> u32`, `|a - b|`: both differences, then
+    `cmp edi, esi` and `cmovb eax, edx`. `absdiff_u32_meets_code`: hiss's
+    `absdiff_u32` is in `rax`, zero-extended, from the low halves of `rdi`
+    and `rsi`.
+
+  Each contract assumes of an argument, and promises of the result, the
+  bits goose-goose's README table gives. An 8- or 16-bit argument arrives
+  extended to 32 bits as its type is, zero-extended for `u16`
+  (`rdi.toBitVec.setWidth 32 = port.toBitVec.setWidth 32`) and sign-extended
+  for `i16` (`= x.toBitVec.signExtend 32`), with nothing assumed above bit
+  31: the narrow-args convention, which clang's and GCC's callers follow at
+  every call site and clang's callees rely on, but the written psABI does
+  not give, so it is an explicit assumption of these contracts. The code
+  compares the whole 32-bit registers: that is where the proofs need the
+  bits above the argument's type. A 32-bit argument is its low half alone,
+  a 32-bit result is zero-extended, an 8- or 16-bit result is its low 8 or
+  16 bits, and a `bool` is 0 or 1 in the low byte, as C passes a
+  `uint8_t`.
+- `GooseAsm/Flags.lean`: the lemmas between X86WP's flags and hiss's
+  comparisons, for every proof of code that compares. X86WP's normaliser
+  already turns the condition that a `setcc`, `cmovcc` or `jcc` reads after
+  `cmp` into `ult`, `slt`, `sle` or `==` of bit vectors of the operand's
+  width. Flags.lean adds the rest of the way: the comparisons of zero- and
+  sign-extended values as the comparisons of the narrow values
+  (`ult_setWidth`, `ule_setWidth`, `slt_signExtend`, `sle_signExtend`, the
+  `beq_` ones, `msb_signExtend` for `test`, and immediates that fit the
+  narrow type through `ult_setWidth_ofNat` and its kin), which is where the
+  convention gets used; the low bits of a sign-extended value
+  (`setWidth_signExtend`) for narrow results; for each of hiss's eight
+  fixed-width types, `<`, `≤` and `==` as comparisons of its bits, as
+  propositions for an `if` and as booleans for a `bool` result
+  (`UInt16.decide_lt`, `Int16.lt_iff_slt`, `UInt32.beq_iff`, ...); and a
+  `bool` result as the byte C passes (`toBitVec_toUInt8`).
 - `link/`: a Goose program linking the proved files themselves and checking
   them against Goose's own code on a million random inputs each:
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
-  `CMakeLists.txt` assembles `../../text/add3.asm` and
-  `../../text/qr_step/qr_step.asm` as ELF with CMake's NASM support: nasm,
+  `CMakeLists.txt` assembles `../../text/add3.asm` and each
+  `../../text/<name>/<name>.asm` as ELF with CMake's NASM support: nasm,
   or the assembler the environment variable `ASM_NASM` names when the
   package is first configured. nasm reads a `.note.GNU-stack` section
   before each file (`--before`), so the program's stack is not executable
-  and the files stay as the proofs read them.
+  and the files stay as the proofs read them. goose-goose names the
+  function in each of its files `gg_function_1`, its specialization, so
+  `--prefix <name>_` gives each file's symbol its file's name
+  (`clamp_i16_gg_function_1`), in the object's symbol table alone: the code
+  is the same bytes.
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks both theorems, with everything they depend on
-(8,450 declarations), in checkers independent of Lean's own kernel:
+`./recheck.sh` re-checks the five theorems, with everything they depend on
+(8,672 declarations), in checkers independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
 whose own machine code is proved: its binary is fetched at a pinned commit
 and refused unless its SHA-256 is the one theorem `Doppio.sound` names. The
-script also checks that the export holds both theorems, since `leanexport`
+script also checks that the export holds every theorem, since `leanexport`
 exits 0 for a name it doesn't know. CI runs it after `lake build`.
 `./recheck.sh --doppio export.ndjson` runs Doppio alone on an export written
 elsewhere, on an x86-64 Linux machine that needs no Lean.
@@ -90,8 +140,10 @@ elsewhere, on an x86-64 Linux machine that needs no Lean.
 beside it, with a goose-goose built from commit REF (or from a checkout's
 working tree, without `@REF`), and lists what changed. `text/qr_step` is
 goose-goose 3a33676's output (`-o out.c -s dir qr_step.goose`, which
-names the file `gg_function_1.asm`) and hiss 0.7.0+dev's (the fork's dev,
-ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
+names the file `gg_function_1.asm`), `text/well_known_port`,
+`text/clamp_i16` and `text/absdiff_u32` are d19ab72's (B2.1, which emits
+qr_step's file unchanged), and every spec is hiss 0.7.0+dev's (the fork's
+dev, ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
 SHA-256 in the proof's `asm_text_nasm` line and, if it computes the result
 another way, the rewrites of the result step.
 
