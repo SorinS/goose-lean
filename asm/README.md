@@ -125,8 +125,9 @@ A check of a binary against the proved program is Graken's next step (A5).
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks the five theorems, with everything they depend on
-(8,672 declarations), in checkers independent of Lean's own kernel:
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the five),
+with everything they depend on (8,672 declarations), in checkers
+independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
 whose own machine code is proved: its binary is fetched at a pinned commit
@@ -135,6 +136,96 @@ script also checks that the export holds every theorem, since `leanexport`
 exits 0 for a name it doesn't know. CI runs it after `lake build`.
 `./recheck.sh --doppio export.ndjson` runs Doppio alone on an export written
 elsewhere, on an x86-64 Linux machine that needs no Lean.
+
+`statements.txt` pins what every theorem claims, so that a weakened
+contract or an added assumption cannot go in unnoticed: a proof checks
+only what its statement says. A review of NoCompiler, another checker of
+assembly, found two theorems it accepted about programs that are not
+equivalent, and both gaps were in the statements: a precondition inferred
+and added, and callee-saved registers not observed.
+
+`./statements.sh` builds, then runs `Statements.lean`, which finds every
+`*_meets_code` theorem of GooseAsm's modules and writes, for each:
+
+- its type, printed with fixed options (full names, the types of binders,
+  no proofs);
+- its code: the program `asm_text_nasm` read, printed, the MANIFEST it was
+  read from with that file's SHA-256, and the SHA-256 of each file the
+  MANIFEST lists, all checked against the files; the entry label and the
+  stack reservation;
+- its contract: the ghost structure, and every field, the defaults
+  included (`ends`, `acc`);
+- its specification: the function of hiss's translation that `res`
+  names, with the translation's first line, SHA-256 and body, and the
+  SHA-256 of the Goose source;
+- any other definition of GooseAsm its type depends on, in full.
+
+Once for all of them it writes the convention they are stated in, in
+full: X86WP's `Contract.Meets` and what it is made of, `Contract.Outcome`,
+System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
+`Reserve`, `Owned`) and the placement (`XInfixAt`). The callee-saved
+registers are observed there, not in the contracts: with `r15` dropped
+from `SavedRegs` in Graken (and its call rule, which needs it, patched),
+the five theorems still build on the standard axioms alone, and this
+section is what changes. The rest of the semantics, Kraken's instructions,
+is pinned by Graken's revision; the file names the toolchain and the
+revisions of Graken and hiss, so a bump changes it.
+
+The run fails, after writing the file, if:
+
+- a module under `GooseAsm/` is not imported by `GooseAsm.lean`, or a
+  theorem concludes `Contract.Meets` but is not named `*_meets_code`: it
+  would escape the audit;
+- a theorem rests on an axiom beyond the standard three;
+- a theorem is not `∀ [XHost] {k : Nat}, XInfixAt code k → Contract.Meets
+  C d (label! "f")`: the placement its only hypothesis, `code` read by
+  `asm_text_nasm`, `C` and its ghost structure of the theorem's module, `d`
+  a numeral below 2^32 (from 2^64 up every contract is met,
+  `Contract.Meets.of_large`), and the entry a function label of the code;
+- the MANIFEST or a file it lists is not the one the proof was built from;
+- `args` is not one equation per ghost field, in order, with that
+  argument's System V register: the whole register for 64 bits, the low
+  half for 32, and the low half zero- or sign-extended for 8 and 16 (the
+  narrow-args convention), nothing more;
+- `pre`, `args` or `acc` reads the entry state other than through the
+  argument registers and `rsp`, so never `rax`, or names the
+  specification: none may assume the result;
+- `res` does not say that the low w bits of `rax` are hiss's function,
+  named, of the ghost's fields in order, w at least the result type's
+  width and the value zero- or sign-extended above it; the function is
+  the one goose-goose's first line of the `.asm` names, with the signature
+  that line gives, in the translation whose first line names the same
+  Goose source, which imports Hiss alone;
+- `ends` is not `False`: an `ends` outcome need not return, nor restore
+  the callee-saved registers.
+
+`add3` is hand-written: it has no Goose source, so no specification, and
+its `res` is written by hand. It is on the audit's list of hand-written
+routines (`handWritten` in `Statements.lean`), and a theorem with no Goose
+source that is not on the list fails.
+
+The checks leave to the reviewer of the diff: the program (code emitted
+afresh has another MANIFEST hash, and its instructions are printed); the
+content of a specification, shown by its body and hash; `post`, and what
+`pre` and `acc` say of memory beyond the registers they read (all `emp`
+and `True` now); the narrow-args convention itself, an explicit
+assumption; the stack reservation, bounded but not fixed; add3's `res`;
+and the convention, on a Graken bump.
+
+CI runs `./statements.sh --check` after `lake build`: it writes the
+statements again and fails on any difference from the committed file, or
+on a failed check. The axiom step and `recheck.sh` take the theorems
+`statements.txt` lists (`./statements.sh --list`, which needs no Lean), so
+a new proof is checked by all three.
+
+When a statement changes on purpose (a new routine, a contract that reads
+memory, a Graken or hiss bump), run `./statements.sh`, review `git diff
+statements.txt`, in which every changed line of a type, a contract or the
+convention is a change of what is proved, and commit it with the change
+that made it. A kind of contract the checks do not know yet (a pointer
+argument described by `pre`, a vector argument, a result in memory) fails
+a check by design: extend the check in `Statements.lean` in the same
+change, so that it is reviewed with it.
 
 `text/regen.sh path/to/goose-goose.git@REF path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
@@ -145,8 +236,9 @@ names the file `gg_function_1.asm`), `text/well_known_port`,
 `text/clamp_i16` and `text/absdiff_u32` are d19ab72's (B2.1, which emits
 qr_step's file unchanged), and every spec is hiss 0.7.0+dev's (the fork's
 dev, ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
-SHA-256 in the proof's `asm_text_nasm` line and, if it computes the result
-another way, the rewrites of the result step.
+SHA-256 in the proof's `asm_text_nasm` line and in `statements.txt` and, if
+it computes the result another way, the rewrites of the result step; a
+translation emitted afresh changes its SHA-256 in `statements.txt`.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.
