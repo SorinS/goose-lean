@@ -20,7 +20,7 @@ each tool that needs it:
 1. hiss translates the Goose source to Lean: the specification, in
    `GooseAsm/Spec/`.
 2. goose-goose compiles the same source to x86-64 assembly in NASM syntax:
-   `text/<name>/<name>.asm`.
+   `text/<name>/<function>.asm`, a file for each function it takes.
 3. Graken reads that file when the proof's module builds: `asm_text_nasm`,
    pinned by the MANIFEST's SHA-256. Its NASM reader gives each line's
    instruction, Kraken's own parser must give the same term for the line's
@@ -34,10 +34,15 @@ each tool that needs it:
    written in Goose, takes nasm's place through `ASM_NASM`: its objects are
    nasm's byte for byte, and the link test passes the same with it.
 
-nasm encodes every line of the five files as written: Doppio's decoder, as
+nasm encodes every line of the seven files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
 default optimization and at `-O0`, back as the instruction the reader gives,
-and nasm 2.14.02 writes the same bytes.
+and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
+outside its file (the panic routine, or grid_cell_at's callee in another
+file) is `e8` and a placeholder that the object leaves to the linker: its one
+relocation, `R_X86_64_PC32` against that function with addend -4, makes the
+linked displacement the function's address less the next instruction's,
+which is the call the reader gives, and the check reads it so.
 A check of a binary against the proved program is Graken's next step (A5).
 
 - `text/`: the assembly the proofs are about, in NASM syntax. Each
@@ -92,6 +97,74 @@ A check of a binary against the proved program is Graken's next step (A5).
   a 32-bit result is zero-extended, an 8- or 16-bit result is its low 8 or
   16 bits, and a `bool` is 0 or 1 in the low byte, as C passes a
   `uint8_t`.
+- `GooseAsm/GridCell.lean` and `GooseAsm/GridCellAt.lean`: B2.2's proof
+  pilot, a division with its panic path and a call, from one source,
+  `text/grid_cell/grid_cell.goose`, which goose-goose dce818b compiles to
+  `grid_cell.asm` (as its eligibility rule ships it) and `grid_cell_at.asm`
+  (with `--all`: the rule keeps in C a function whose call its C would
+  inline):
+  - `grid_cell(i: u32, width: u32) -> u32`, `(i / width) << 16 | i %
+    width`: `test esi, esi` and `je .Lpanic`, then one `div esi` for both
+    the quotient and the remainder, `shl` and `or`; at `.Lpanic`, `sub rsp,
+    8` and `call gg_asm_division_by_zero`, the C runtime's panic routine.
+    hiss translates the function to a `Hiss.Res UInt32`, `.error
+    .divByZero` for a zero width. `grid_cell_meets_code`, with no
+    precondition on the width: the code returns hiss's value in `rax`,
+    zero-extended, where hiss's `grid_cell` succeeds, and where it is
+    `.divByZero`, control reaches the panic routine and does not come back
+    to the caller: the contract's `ends`, the panic outcome below.
+  - `grid_cell_at(i: u32, width: u32, origin: u32) -> u32`, `grid_cell(i,
+    width) + origin`: `push rbx` (`origin` is kept in `rbx` across the call,
+    and the push aligns the stack), `mov rbx, rdx`, `mov rdx, rcx` (the
+    stack base passed on), `call gg_function_1`, `add eax, ebx`, `pop rbx`,
+    `ret`. `grid_cell_at_meets_code` is proved from `grid_cell_meets_code`,
+    the callee's contract, at the call, by X86WP's call rule (`wpS_callHe`),
+    so the callee's code is not stepped again: the call's entry is the
+    callee's (its arguments, `rsp` a multiple of 16, the return slot and the
+    callee's 16 bytes split off the caller's 32, the pushed `rbx` and the
+    return cell framed out); after a return the rule gives the callee's
+    `res` and the registers System V keeps, `rbx` among them, and the frame
+    back; and the callee's `ends` is an exit of the caller as it stands:
+    hiss's `grid_cell_at` is `.divByZero` where its `grid_cell` is, so the
+    caller has the same panic outcome. The theorem places the callee's code
+    as its own: `{k k' : Nat} (hk : XInfixAt code k) (hk' : XInfixAt
+    GridCell.code k')`. The callee is assembly, proved; no contract of C
+    code is assumed, by either theorem.
+
+  **The panic outcome.** A function that divides can abort, and hiss
+  translates it to a `Hiss.Res` (an `Except` whose error is the abort). Its
+  contract's `res` is `∃ v, spec x.i x.width = .ok v ∧ rax = v`, zero-extended:
+  the return is where hiss's function succeeds, with what it succeeds with.
+  Its `ends` is exactly
+
+  ```lean
+  ends x _ pc s := spec x.i x.width = .error .divByZero ∧
+    pc = Kraken.Labels.label! "gg_asm_division_by_zero" ∧ Kraken.X64.Stack.EntryAligned s ∧ s.df = false
+  ```
+
+  hiss's function is the abort the routine stands for, and control is at
+  the routine's entry, entered as System V enters a function: by a call
+  from a stack aligned to 16 (`EntryAligned`: 8 below a multiple of 16),
+  the direction flag clear; `Contract.Outcome` adds that the caller's frame
+  `R` is untouched beside whatever else memory holds. The routine takes no
+  argument: it is `void gg_asm_division_by_zero(void) {
+  gg_fail("division by zero"); }`, which goose-goose's C defines beside its
+  runtime, the call its own `gg_udiv` and `gg_umod` make on a zero
+  divisor, so the C's message is inside it. The theorem stops at the
+  routine's entry (X86WP's `wpS_call_endH`, a call that is an exit of the
+  code): every input either returns or reaches it, and which is hiss's
+  `Res`. That the routine prints the message and exits, so never returns,
+  is the C runtime's, not proved here; the link test checks it.
+- `GooseAsm/Div.lean`: hiss's `/` and `%` of `u32`s (`Hiss.div`,
+  `Hiss.emod`) as `BitVec`'s unsigned division and remainder of the bits,
+  what `div` leaves in `eax` and `edx` (X86WP's `wpS_divl_hi0`), for a
+  divisor that is not zero, and `.divByZero` for one that is.
+- `GooseAsm/Blocks.lean`: `asm_blocks NAME of CODE` declares the blocks of a
+  file's code, cut before each label, and `NAME.code_eq : CODE = NAME.code`,
+  which the kernel checks by unfolding: X86WP's `xrun` follows a jump only
+  into a block that starts with its label (`.Lpanic`, `.Lret`), so a proof
+  steps through the blocks while its statement names the file's own
+  program.
 - `GooseAsm/Flags.lean`: the lemmas between X86WP's flags and hiss's
   comparisons, for every proof of code that compares. X86WP's normaliser
   already turns the condition that a `setcc`, `cmovcc` or `jcc` reads after
@@ -108,7 +181,8 @@ A check of a binary against the proved program is Graken's next step (A5).
   (`UInt16.decide_lt`, `Int16.lt_iff_slt`, `UInt32.beq_iff`, ...); and a
   `bool` result as the byte C passes (`toBitVec_toUInt8`).
 - `link/`: a Goose program linking the proved files themselves and checking
-  them against Goose's own code on a million random inputs each:
+  them against Goose's own code on a million random inputs each (for
+  `grid_cell` and `grid_cell_at`, widths that are not zero):
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
   `CMakeLists.txt` assembles `../../text/add3.asm` and each
@@ -120,13 +194,27 @@ A check of a binary against the proved program is Graken's next step (A5).
   function in each of its files `gg_function_1`, its specialization, so
   `--prefix <name>_` gives each file's symbol its file's name
   (`clamp_i16_gg_function_1`), in the object's symbol table alone: the code
-  is the same bytes.
+  is the same bytes. The two files of `text/grid_cell` take one prefix,
+  `grid_cell_`, which nasm gives to the names they call too, so
+  `grid_cell_at`'s call reaches `grid_cell_gg_function_1`, and a zero
+  width's call reaches `grid_cell_gg_asm_division_by_zero`, which
+  `proved/panic.c` defines as goose-goose's C defines
+  `gg_asm_division_by_zero`. `link/panic.sh PROGRAM` runs the program with
+  `divide-by-zero grid_cell` and `divide-by-zero grid_cell_at`, the panic
+  through the call, and each must end as goose-goose's C ends on a zero
+  divisor: nothing on stdout, `goose runtime error: division by zero` on
+  stderr, exit status 1. A call of a function outside its file is nasm's
+  `call f`, an `R_X86_64_PC32` relocation, which an executable takes (as
+  `goose build` and goose-goose link the files) but a shared object
+  refuses against a symbol another object could take over; `goose run`'s
+  JIT library is one, so the package links its calls to its own
+  definitions there (`-Bsymbolic`, for shared libraries only).
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the five),
-with everything they depend on (8,672 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the seven),
+with everything they depend on (9,057 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -151,8 +239,9 @@ and added, and callee-saved registers not observed.
   no proofs);
 - its code: the program `asm_text_nasm` read, printed, the MANIFEST it was
   read from with that file's SHA-256, and the SHA-256 of each file the
-  MANIFEST lists, all checked against the files; the entry label and the
-  stack reservation;
+  MANIFEST lists, all checked against the files, and the functions the
+  files call outside them; the entry label and the stack reservation; and
+  each callee whose code the theorem places beside its own;
 - its contract: the ghost structure, and every field, the defaults
   included (`ends`, `acc`);
 - its specification: the function of hiss's translation that `res`
@@ -166,9 +255,11 @@ System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
 `Reserve`, `Owned`) and the placement (`XInfixAt`). The callee-saved
 registers are observed there, not in the contracts: with `r15` dropped
 from `SavedRegs` in a copy of Graken (X86WP's call rule, `afterCall_eq`,
-needs it, and was admitted with `sorry` for the test), the five theorems,
-which make no call, still build on the standard axioms alone, and this
-section is the only thing that changes. The rest of the semantics, Kraken's instructions,
+needs it, and was admitted with `sorry` for the test), the five theorems
+of B1 and B2.1, which make no call, still build on the standard axioms
+alone, and this section is the only thing that changes; `grid_cell_at`,
+which calls, goes through that call rule. Then come the panic routines an
+`ends` may name, and `Hiss.Res`. The rest of the semantics, Kraken's instructions,
 is pinned by Graken's revision; the file names the toolchain and the
 revisions of Graken and hiss, so a bump changes it.
 
@@ -183,6 +274,11 @@ The run fails, after writing the file, if:
   `asm_text_nasm`, `C` and its ghost structure of the theorem's module, `d`
   a numeral below 2^32 (from 2^64 up every contract is met,
   `Contract.Meets.of_large`), and the entry a function label of the code;
+  but for a callee's placement: one more `Nat` and `XInfixAt Callee.code
+  k'` for each, after the theorem's own (`{k k' : Nat}`, then the two
+  placements), each the code of another `*_meets_code` theorem, read by
+  the same `asm_text_nasm` as the theorem's code (the same file set), whose
+  entry the code calls;
 - the MANIFEST or a file it lists is not the one the proof was built from;
 - `args` is not one equation per ghost field, in order, with that
   argument's System V register: the whole register for 64 bits, the low
@@ -200,9 +296,31 @@ The run fails, after writing the file, if:
   width and the value zero- or sign-extended above it; the function is
   the one goose-goose's first line of the `.asm` names, with the signature
   that line gives, in the translation whose first line names the same
-  Goose source, which imports Hiss alone;
-- `ends` is not `False`: an `ends` outcome need not return, nor restore
-  the callee-saved registers.
+  Goose source, which imports Hiss alone. The file is named after the
+  function, and the source is its directory's, `text/<dir>/<dir>.goose`.
+  For a function that can abort, whose translation is a `Hiss.Res` of the
+  result type, `res` is `∃ v, <the function of the fields> = .ok v ∧` that
+  equation of `v`;
+- `ends` is not `False`, nor, for a function that can abort, exactly the
+  panic outcome: its four conjuncts, in order, at a routine of the audit's
+  list (`panicRoutines`: `gg_asm_division_by_zero`, for
+  `Hiss.Abort.divByZero`, printed in `statements.txt`) that a file of the
+  code's set calls (`asm_text_nasm_open`'s list). An `ends` outcome need
+  not return, nor restore the callee-saved registers: a conjunct dropped,
+  another abort or routine, an argument register named, a disjunct, all
+  fail. A routine goes on the list by a reviewed change there; one that
+  took arguments would add their equations to the outcome's form.
+
+The audit's mutation test, each contract changed and its proofs left with
+`sorry`, each caught by its check besides the axiom one (24 of 24): in
+`ends`, the abort dropped, another abort, another routine, a disjunct,
+`True`, `EntryAligned` or the direction flag changed, the arguments
+swapped, an argument register named, the panic on absdiff_u32 (no `Res`),
+a listed routine no file calls; in `res` of a `Res`, a plain equation, 16
+bits of 32, the success or the equation dropped, another value; of a plain
+specification, a value written by hand, 16 bits of 32; beside the
+placement, code no theorem is about, another file set's theorem's code,
+the own code twice, a hypothesis, the callee's placement first.
 
 `add3` is hand-written: it has no Goose source, so no specification, and
 its `res` is written by hand. It is on the audit's list of hand-written
@@ -216,8 +334,10 @@ a piece of `pre` or `acc` says once it reads a register (the checks see
 which registers, not what is said of them, so a ghost condition joined
 to a register read in one piece passes; all are `emp` and `True` now);
 the narrow-args convention itself, an explicit assumption; the stack
-reservation, bounded but not fixed; add3's `res`; and the convention, on
-a Graken bump.
+reservation, bounded but not fixed; add3's `res`; the convention, on a
+Graken bump; and the list of panic routines, with what each stands for
+(that a routine prints the C's message and never returns is the C
+runtime's, which the link test checks, not a proof).
 
 CI runs `./statements.sh --check` after `lake build`: it writes the
 statements again and fails on any difference from the committed file, or
@@ -237,11 +357,17 @@ change, so that it is reviewed with it.
 `text/regen.sh path/to/goose-goose.git@REF path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it, with a goose-goose built from commit REF (or from a checkout's
-working tree, without `@REF`), and lists what changed. `text/qr_step` is
-goose-goose 3a33676's output (`-o out.c -s dir qr_step.goose`, which
-names the file `gg_function_1.asm`), `text/well_known_port`,
-`text/clamp_i16` and `text/absdiff_u32` are d19ab72's (B2.1, which emits
-qr_step's file unchanged), and every spec is hiss 0.7.0+dev's (the fork's
+working tree, without `@REF`), and lists what changed. goose-goose writes
+a file for each function it takes (`-o out.c -s dir <name>.goose` names
+them `gg_function_<id>.asm`); regen.sh names each after its function, as
+the file's first line names it, and MANIFEST lists them all. The files are
+what the eligibility rule ships; a source with the line `// regen.sh:
+--all` takes what `--all` adds too, and each file the rule ships must come
+out the same with `--all`. `text/qr_step` is goose-goose 3a33676's output,
+`text/well_known_port`, `text/clamp_i16` and `text/absdiff_u32` are
+d19ab72's (B2.1), `text/grid_cell` is dce818b's (B2.2: `grid_cell.asm` as
+the rule ships it, `grid_cell_at.asm` with `--all`), each of which emits the
+earlier files unchanged, and every spec is hiss 0.7.0+dev's (the fork's
 dev, ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
 SHA-256 in the proof's `asm_text_nasm` line and in `statements.txt` and, if
 it computes the result another way, the rewrites of the result step; a
