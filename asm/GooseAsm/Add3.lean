@@ -1,6 +1,7 @@
 import X86WP.Loop.Tactic
 import Kraken.X64.Parser
 import AsmRead
+import Graken.Nasm.AsmText
 
 /-!
 # `add3`: the first routine through the pipeline
@@ -17,13 +18,14 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 
 namespace GooseAsm.Add3
 
--- The code: the files that text/MANIFEST lists (add3.s), read through
--- Kraken's parser when this module is built, each pinned by its SHA-256 and
--- checked against the allowed instruction forms. The proof is about exactly
--- the bytes that get assembled and linked.
-asm_text text from "../text/MANIFEST" sha256 "5cedf058d6fd0f3b750c783a91d925f7bf54ad3a444ae2d9c1dfaf953ce6b88b" allowed "../text/allowed-instructions.tsv"
+-- The code: the files that text/MANIFEST lists (add3.asm, NASM text), read
+-- when this module is built by Graken's NASM reader, each instruction's AT&T
+-- spelling then by Kraken's parser, which must give the same term; each file
+-- pinned by its SHA-256 and checked against the allowed instruction forms.
+-- The proof is about exactly the file that gets assembled and linked.
+asm_text_nasm text from "../text/MANIFEST" sha256 "201a1b7db50995406e923e2f68ec65adad20fcb484b7939127206a9d50c51545" allowed "../text/allowed-instructions.tsv"
 
-/-- The code the proof steps through: the file itself, as AsmRead declared it. -/
+/-- The code the proof steps through: the file itself, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.add3
 
 /-- The ghost value of a call: its argument. -/
