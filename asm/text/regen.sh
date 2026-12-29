@@ -16,8 +16,10 @@
 #   path/to/goose-goose.git       that checkout's working tree, as it is
 #
 # or a stage-1 compiler already built (an executable file).
-# text/qr_step comes from goose-goose 3a33676 and hiss 0.7.0+dev (the dev
-# branch of github.com/SorinS/hiss, ce5a3c7).
+# text/qr_step comes from goose-goose 3a33676, and text/clamp_i16,
+# text/well_known_port and text/absdiff_u32 from goose-goose d19ab72 (B2.1,
+# control flow), which emits qr_step's file unchanged; all of them from hiss
+# 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
 src=${1:?$usage}
