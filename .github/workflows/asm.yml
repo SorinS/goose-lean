@@ -26,7 +26,8 @@ jobs:
       - name: The theorems rest on Lean's standard axioms alone
         run: |
           theorems="GooseAsm.Add3.add3_meets_code GooseAsm.QrStep.qr_step_meets_code
-            GooseAsm.WellKnownPort.well_known_port_meets_code GooseAsm.ClampI16.clamp_i16_meets_code"
+            GooseAsm.WellKnownPort.well_known_port_meets_code GooseAsm.ClampI16.clamp_i16_meets_code
+            GooseAsm.AbsdiffU32.absdiff_u32_meets_code"
           { echo 'import GooseAsm'; for t in $theorems; do echo "#print axioms $t"; done; } > Axioms.lean
           lake env lean Axioms.lean | tee axioms.txt
           # propext, Classical.choice and Quot.sound at most: no sorryAx, no
