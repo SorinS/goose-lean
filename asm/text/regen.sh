@@ -1,10 +1,16 @@
 #!/bin/sh
 # Regenerates what each text/<name>/ pins from its <name>.goose: the NASM
-# file goose-goose's assembly backend emits for it (the source has one
-# function the backend takes), MANIFEST, and hiss's translation,
+# files goose-goose's assembly backend emits for it, one for each function
+# the backend takes, each named after its function (<function>.asm, as the
+# file's first line names it), MANIFEST, and hiss's translation,
 # GooseAsm/Spec/<Name>.lean; then lists what differs from the commit. A
 # changed .asm changes MANIFEST's SHA-256, which the proof's asm_text_nasm
 # line pins, so the proof is then checked again by lake build.
+#
+# The files are what the eligibility rule ships. A source with the line
+# `// regen.sh: --all` takes what --all adds besides (a function the rule
+# keeps in C), and every file the rule ships must come out the same with
+# --all.
 #
 #   text/regen.sh GOOSE_GOOSE path/to/hiss
 #
@@ -45,12 +51,28 @@ esac
 cd "$(dirname "$0")/.."
 for src in text/*/*.goose; do
     dir=$(dirname "$src"); name=$(basename "$src" .goose)
-    rm -rf "$tmp/s" && mkdir "$tmp/s"
+    rm -rf "$tmp/s" "$tmp/a" && mkdir "$tmp/s" "$tmp/a"
     "$gg" -o "$tmp/out.c" -s "$tmp/s" "$src"
-    n=$(ls "$tmp/s" | grep -c '\.asm$' || true)
-    [ "$n" = 1 ] || { echo "$src: goose-goose emitted $n assembly files, not one" >&2; exit 1; }
-    cp "$tmp"/s/*.asm "$dir/$name.asm"
-    (cd "$dir" && shasum -a 256 "$name.asm" > MANIFEST)
+    out=$tmp/s
+    if grep -q '^// regen.sh: --all' "$src"; then
+        "$gg" -o "$tmp/out.c" -s "$tmp/a" --all "$src"
+        for f in "$tmp"/s/*.asm; do
+            [ -e "$f" ] || continue
+            cmp -s "$f" "$tmp/a/$(basename "$f")" ||
+                { echo "$src: $(basename "$f"), which the rule ships, comes out otherwise with --all" >&2; exit 1; }
+        done
+        out=$tmp/a
+    fi
+    n=$(ls "$out" | grep -c '\.asm$' || true)
+    [ "$n" -ge 1 ] || { echo "$src: goose-goose emitted no assembly file" >&2; exit 1; }
+    rm -f "$dir"/*.asm
+    for f in "$out"/*.asm; do
+        fn=$(sed -n '1s/^; goose-goose: \([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' "$f")
+        [ -n "$fn" ] || { echo "$src: $(basename "$f"): no '; goose-goose: f(...)' first line" >&2; exit 1; }
+        [ ! -e "$dir/$fn.asm" ] || { echo "$src: two files for $fn" >&2; exit 1; }
+        cp "$f" "$dir/$fn.asm"
+    done
+    (cd "$dir" && ls | grep '\.asm$' | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done > MANIFEST)
     mod=$(echo "$name" | awk -F_ '{ for (i = 1; i <= NF; i++) printf "%s", toupper(substr($i, 1, 1)) substr($i, 2) }')
     "$hiss" lean "$src" -o "GooseAsm/Spec/$mod.lean" --namespace "GooseAsm.Spec.$mod" > /dev/null 2>&1
     echo "$dir: MANIFEST sha256 $(shasum -a 256 "$dir/MANIFEST" | cut -c1-64)"
