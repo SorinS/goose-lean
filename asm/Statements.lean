@@ -852,7 +852,15 @@ def auditTheorem (codes : Std.HashMap Name (Name × Option String)) (thm : Name)
           s!"    {sp.header}",
           s!"    source: {sp.source}, sha256 {sp.sourceSha}",
           s!"    def {sp.fn} : {← pp sd.type 6} :=", s!"      {← pp sd.value 6}"]
-        spec? := some sp
+        -- the ghost's fields are the specification's parameters, in order: res and ends apply it to them
+        let ps := (arrows sd.type).1
+        let fs ← (getStructureFields env s.ghost).mapM fun f => do
+          let some (.defnInfo fd) := env.find? (s.ghost ++ f) | throwError "{s.ghost ++ f}: not a projection"
+          pure (arrows fd.type).2
+        if fs.size == ps.length && (fs.toList.zip ps).all (fun (a, b) => a == b) then
+          spec? := some sp
+        else
+          errs := errs.push s!"spec: the ghost's fields are not {sp.fn}'s parameters, in order: res and ends could not apply it to them"
   -- the checks of the fields
   if let some fields := fields? then
     let specFn := spec?.map (·.fn)
@@ -868,6 +876,8 @@ def auditTheorem (codes : Std.HashMap Name (Name × Option String)) (thm : Name)
       if let some e ← c then errs := errs.push e
     if isHand || spec?.isSome then
       if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
+    else if !isHand then
+      errs := errs.push "res is not checked: no specification of the ghost's fields"
   -- the rest of GooseAsm that the statement depends on, if anything
   let code := (prog?.map (·.fn)).toList ++ s.callees.toList
   let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name] ++
@@ -898,10 +908,14 @@ def main : MetaM Unit := do
   let mut codes : Std.HashMap Name (Name × Option String) := {}
   for thm in thms do
     let some ci := env.find? thm | continue
-    if let .ok (sh, _) ← checkShape env thm ci then codes := codes.insert sh.code (thm, sh.label)
+    if let .ok (sh, _) ← checkShape env thm ci then
+      if moduleOf env sh.code == moduleOf env thm then codes := codes.insert sh.code (thm, sh.label)
   let mut errs := discoverErrs
   for thm in thms do
-    let (lines, es) ← auditTheorem codes thm
+    -- an error that stops the reading of one theorem is that theorem's failure, and the file is written
+    let (lines, es) ← try auditTheorem codes thm catch e => do
+      pure (#[s!"== theorem {thm}", "", "  (its reading stopped: see the checks)"],
+        #[s!"the audit could not read it: {← e.toMessageData.toString}"])
     out := out ++ lines ++ #[""]
     errs := errs ++ es.map (s!"{thm}: {·}")
   out := out.push "== Checks"
