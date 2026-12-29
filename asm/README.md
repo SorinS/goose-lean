@@ -54,11 +54,12 @@ bytes. A check of a binary against the proved program is Graken's next step
 - `GooseAsm/QrStep.lean`: the first routine goose-goose emitted. One Goose
   source, `text/qr_step/qr_step.goose` (a step of ChaCha20's quarter round on
   `u32`), read by two tools: goose-goose's assembly backend compiled it to
-  `text/qr_step/qr_step.asm`, seven instructions, and hiss translated it to
+  `text/qr_step/qr_step.asm`, four instructions (`lea`, `xor`, `rol`, `ret`,
+  as clang -O2 compiles the same function), and hiss translated it to
   `GooseAsm/Spec/QrStep.lean`. `qr_step_meets_code` proves the emitted code
   returns hiss's `qr_step` in `rax`, assuming only the low halves of the
   argument registers, as SysV allows: the code does not extend them, and its
-  32-bit operations read only the low halves.
+  32-bit results depend only on the low halves.
 - `link/`: a Goose program linking the proved files themselves and checking
   them against Goose's own code on a million random inputs each:
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
@@ -74,7 +75,7 @@ Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
 `./recheck.sh` re-checks both theorems, with everything they depend on
-(8,436 declarations), in checkers independent of Lean's own kernel:
+(8,450 declarations), in checkers independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
 whose own machine code is proved: its binary is fetched at a pinned commit
@@ -88,7 +89,7 @@ elsewhere, on an x86-64 Linux machine that needs no Lean.
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it, with a goose-goose built from commit REF (or from a checkout's
 working tree, without `@REF`), and lists what changed. `text/qr_step` is
-goose-goose nasm-out 05a6e72's output (`-o out.c -s dir qr_step.goose`, which
+goose-goose 3a33676's output (`-o out.c -s dir qr_step.goose`, which
 names the file `gg_function_1.asm`) and hiss 0.7.0+dev's (the fork's dev,
 ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
 SHA-256 in the proof's `asm_text_nasm` line and, if it computes the result

@@ -2,10 +2,7 @@
 section .text
 global gg_function_1
 gg_function_1:
-	add	edi, esi
-	xor	edx, edi
-	mov	eax, edx
-	shl	eax, 16
-	shr	edx, 16
-	or	eax, edx
+	lea	eax, [rdi+rsi]
+	xor	eax, edx
+	rol	eax, 16
 	ret

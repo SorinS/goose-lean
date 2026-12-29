@@ -18,8 +18,8 @@ Two tools read that same file:
 `qr_step_meets_code` proves the emitted code meets the SysV contract whose
 result is hiss's `qr_step`. The proof follows `Add3.lean`. Code emitted
 afresh for the same source changes the MANIFEST hash in the `asm_text_nasm`
-line and, if it computes the result another way (a `rol`, a `lea`), the
-rewrites of the result step in `r_entry`.
+line and, if it computes the result another way, the rewrites of the result
+step in `r_entry`.
 -/
 
 open Kraken.X64
@@ -32,7 +32,7 @@ namespace GooseAsm.QrStep
 -- emitted it, read when this module is built by Graken's NASM reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "7d1e113ccc58c34034a5059142635f5b1b47ff45c25b38cc7d6e91608352e02b" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "91f04d78155eff0ad8e7d026bd26da52f4623187539027b762761e0990e1ba0e" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.qr_step
@@ -96,11 +96,12 @@ theorem qr_step_toBitVec (a b d : UInt32) :
       (d.toBitVec ^^^ (a.toBitVec + b.toBitVec)) <<< 16 ||| (d.toBitVec ^^^ (a.toBitVec + b.toBitVec)) >>> 16 := by
   simp [Spec.QrStep.qr_step]
 
-/-- The run from the entry: X86WP steps through the seven instructions. Each
-is a 32-bit operation, which reads only the low halves of its registers and
-writes its result zero-extended, so `rax` ends up a function of the arguments'
-low 32 bits alone: the bits the contract assumes, and the only ones SysV
-specifies. -/
+/-- The run from the entry: X86WP steps through the four instructions. Each
+writes a 32-bit result, zero-extended: `xor` and `rol` read only the low halves
+of their registers, and `lea` adds the whole registers but keeps the low 32
+bits of the sum, which depend only on the low halves. So `rax` ends up a
+function of the arguments' low 32 bits alone: the bits the contract assumes,
+and the only ones SysV specifies. -/
 theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : Int64)
     (t : MachineData) :
     (cuts x R ra t).Region (qrC.Outcome 0 x R ra t) .entry := by
@@ -109,11 +110,13 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
   xrun hk
   xend
   refine qr_ret (by show s.regs.rsp.toBitVec + 8#64 = _; rw [hsp]) hdf hsaved hkept ?_ ?_
-  · -- `rax` is hiss's `qr_step` of the low halves, as bit-vector operations, up
-    -- to the order of the operands of `+`, `^^^` and `|||`, whichever order
-    -- the code computes them in.
+  · -- `rax` is hiss's `qr_step` of the low halves, as bit-vector operations:
+    -- the low 32 bits of the `lea`'s sum are the sum of the low halves, `rol`
+    -- is hiss's pair of shifts, and `+` and `^^^` may take their operands in
+    -- either order.
     rw [qr_step_toBitVec, ← ha, ← hb, ← hd]
-    simp only [BitVec.add_comm, BitVec.xor_comm, BitVec.or_comm]
+    simp only [BitVec.setWidth_add _ _ (by decide : 32 ≤ 64), BitVec.rotateLeft_def,
+      BitVec.add_comm, BitVec.xor_comm]
   · rw [hsp, qrC_pre] at hm; xsep hm
 
 /-- **The emitted `qr_step` meets its contract** on every host that holds its
