@@ -20,10 +20,11 @@ foreach(name qr_step well_known_port clamp_i16 absdiff_u32)
     # both take it.
     set_source_files_properties(${file} PROPERTIES COMPILE_OPTIONS "--prefix;${name}_")
 endforeach()
-# text/grid_cell holds two files of one source, grid_cell_at.asm calling
-# grid_cell.asm's gg_function_1: both take the prefix grid_cell_, which nasm
-# gives to the extern names too, so the call reaches grid_cell_gg_function_1
-# and the zero divisor's call grid_cell_gg_asm_division_by_zero (panic.c).
+# text/grid_cell holds two files of one source, grid_cell.asm's
+# gg_function_1 and grid_cell_at.asm's gg_function_2 (into which goose-goose
+# inlined grid_cell): both take the prefix grid_cell_, which nasm gives to
+# the extern names too, so each zero divisor's call reaches
+# grid_cell_gg_asm_division_by_zero (panic.c).
 foreach(file grid_cell grid_cell_at)
     set(file ../../text/grid_cell/${file}.asm)
     list(APPEND files ${file})

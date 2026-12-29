@@ -15,7 +15,6 @@ extern fn absdiff_u32_gg_function_1(a: u32, b: u32, base: i64) -> u32;
 // GooseAsm/GridCell.lean: rax = grid_cell(i, width); a zero width enters the
 // panic routine, panic.c's grid_cell_gg_asm_division_by_zero, which exits.
 extern fn grid_cell_gg_function_1(i: u32, width: u32, base: i64) -> u32;
-// GooseAsm/GridCellAt.lean: rax = grid_cell_at(i, width, origin), through a
-// call of grid_cell_gg_function_1, to which it passes the frame base; a zero
-// width panics there.
+// GooseAsm/GridCellAt.lean: rax = grid_cell_at(i, width, origin), grid_cell
+// inlined into it; a zero width enters the same panic routine.
 extern fn grid_cell_gg_function_2(i: u32, width: u32, origin: u32, base: i64) -> u32;

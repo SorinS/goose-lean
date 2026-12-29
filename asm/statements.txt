@@ -289,9 +289,9 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.GridCell.code k →
         X86WP.Mech.Contract.Meets GooseAsm.GridCell.cellC 16 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.GridCell.code := GooseAsm.GridCell.text.fn.grid_cell, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 0f2e471f46f1728412baad528f339e215fb98b23f0d528c0e17924e0e7ed2500
-    9a4303323528fa9ba775413b0195b50b67759261ed749ae7ae79cb910326871c  grid_cell.asm
-    0ec45953d95bc42fdbefdb316218fad6b8505b192a3cd1760bec9e665aa21c63  grid_cell_at.asm
+  code: GooseAsm.GridCell.code := GooseAsm.GridCell.text.fn.grid_cell, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9
+    6f636a2fdc25a233aa8ad24077813ce5fe79899349703bef7fb50eb98a78b86e  grid_cell.asm
+    76a7d1fe09fe75343d94e91f8fa259a5657afd00c63c44900d2f0a118b81cfb5  grid_cell_at.asm
     called outside the files: gg_asm_division_by_zero
     ⸨prog|
       gg_function_1:
@@ -302,7 +302,23 @@ def Hiss.Res : Type → Type :=
       divl %esi
       shll $16, %eax
       orl %edx, %eax
+      nop
       ret
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
       gg_function_1.Lpanic:
       subq $8, %rsp
       call gg_asm_division_by_zero⸩
@@ -347,27 +363,39 @@ def Hiss.Res : Type → Type :=
 
   module: GooseAsm.GridCellAt (GooseAsm/GridCellAt.lean)
   type:
-    ∀ [inst : X86WP.XHost] {k k' : Nat},
+    ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.GridCellAt.code k →
-        X86WP.XInfixAt GooseAsm.GridCell.code k' →
-          X86WP.Mech.Contract.Meets GooseAsm.GridCellAt.atC 32
-            (Kraken.Labels.label! "gg_function_2")
-  code: GooseAsm.GridCellAt.code := GooseAsm.GridCell.text.fn.grid_cell_at, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 0f2e471f46f1728412baad528f339e215fb98b23f0d528c0e17924e0e7ed2500
-    9a4303323528fa9ba775413b0195b50b67759261ed749ae7ae79cb910326871c  grid_cell.asm
-    0ec45953d95bc42fdbefdb316218fad6b8505b192a3cd1760bec9e665aa21c63  grid_cell_at.asm
+        X86WP.Mech.Contract.Meets GooseAsm.GridCellAt.atC 16 (Kraken.Labels.label! "gg_function_2")
+  code: GooseAsm.GridCellAt.code := GooseAsm.GridCell.text.fn.grid_cell_at, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9
+    6f636a2fdc25a233aa8ad24077813ce5fe79899349703bef7fb50eb98a78b86e  grid_cell.asm
+    76a7d1fe09fe75343d94e91f8fa259a5657afd00c63c44900d2f0a118b81cfb5  grid_cell_at.asm
     called outside the files: gg_asm_division_by_zero
     ⸨prog|
       gg_function_2:
-      pushq %rbx
-      movq %rdx, %rbx
-      movq %rcx, %rdx
-      call gg_function_1
-      addl %ebx, %eax
-      gg_function_2.Lret:
-      popq %rbx
-      ret⸩
-  entry: label gg_function_2, stack reservation 32
-  callee: GooseAsm.GridCell.grid_cell_meets_code, entry gg_function_1: its code GooseAsm.GridCell.code placed beside the code, which calls it
+      movq %rdx, %r8
+      testl %esi, %esi
+      jz gg_function_2.Lpanic
+      movl %edi, %eax
+      xorl %edx, %edx
+      divl %esi
+      shll $16, %eax
+      orl %edx, %eax
+      addl %r8d, %eax
+      ret
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      nop
+      gg_function_2.Lpanic:
+      subq $8, %rsp
+      call gg_asm_division_by_zero⸩
+  entry: label gg_function_2, stack reservation 16
   contract: GooseAsm.GridCellAt.atC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.GridCellAt.Args
     ghost: structure GooseAsm.GridCellAt.Args
       i : UInt32

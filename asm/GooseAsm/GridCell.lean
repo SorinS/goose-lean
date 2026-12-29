@@ -12,11 +12,13 @@ import GooseAsm.Div
 `text/grid_cell/grid_cell.goose` packs the row and the column of cell `i` of a grid `width` columns
 wide into one `u32`, `(i / width) << 16 | i % width`. Two tools read that same file:
 
-- goose-goose's assembly backend (B2.2, as its eligibility rule ships it) compiled `grid_cell` to
-  `text/grid_cell/grid_cell.asm`: `test esi, esi` and `je .Lpanic`, then `mov eax, edi`, `xor edx,
-  edx` and one `div esi` for both the quotient (`eax`) and the remainder (`edx`), `shl eax, 16`, `or
-  eax, edx`. At `.Lpanic`, `sub rsp, 8` aligns the stack and `call gg_asm_division_by_zero` enters
-  the C runtime's panic routine, which never returns;
+- goose-goose's assembly backend (B2.2's division; the file is B2.4's, 3d553ef) compiled
+  `grid_cell` to `text/grid_cell/grid_cell.asm`: `test esi, esi` and `je .Lpanic`, then `mov eax,
+  edi`, `xor edx, edx` and one `div esi` for both the quotient (`eax`) and the remainder (`edx`),
+  `shl eax, 16`, `or eax, edx`, a `nop` and `ret`. Fifteen `nop`s after the `ret` start the cold
+  panic path at a multiple of 16 bytes; no path runs them. At `.Lpanic`, `sub rsp, 8` aligns the
+  stack and `call gg_asm_division_by_zero` enters the C runtime's panic routine, which never
+  returns;
 - hiss translated it to `GooseAsm/Spec/GridCell.lean`: `grid_cell` is a `Hiss.Res UInt32`, its `/`
   and `%` are `Hiss.div` and `Hiss.emod` joined by `←`, `.error .divByZero` for a zero `width`.
 
@@ -44,7 +46,7 @@ namespace GooseAsm.GridCell
 -- on each instruction's AT&T spelling, Kraken's parser, which must agree; pinned by its SHA-256 and
 -- checked against the allowed instruction forms. The files call one function outside them, the C
 -- runtime's panic routine, which only `asm_text_nasm_open` admits, and only as named here.
-asm_text_nasm_open text from "../text/grid_cell/MANIFEST" sha256 "0f2e471f46f1728412baad528f339e215fb98b23f0d528c0e17924e0e7ed2500" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_division_by_zero"]
+asm_text_nasm_open text from "../text/grid_cell/MANIFEST" sha256 "b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_division_by_zero"]
 
 /-- The code the proof is about: grid_cell.asm, as `asm_text_nasm_open` declared it. -/
 abbrev code : Program := text.fn.grid_cell

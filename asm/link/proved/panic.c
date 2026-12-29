@@ -1,6 +1,6 @@
 /* The C runtime's routine for a zero divisor, as goose-goose's C defines it
-   beside its runtime (b2-calls dce818b: gg_asm_division_by_zero in
-   src/emitter.goose, gg_fail in src/runtime.goose), under the name that nasm's
+   beside its runtime (3d553ef: gg_asm_division_by_zero in src/emitter.goose,
+   gg_fail in src/runtime.goose), under the name that nasm's
    --prefix gives the reference to it in text/grid_cell's files. The proofs stop
    at its entry (GooseAsm/GridCell.lean's ends); the link test checks what it
    does there: the C's message on stderr, exit status 1. */

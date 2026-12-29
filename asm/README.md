@@ -38,8 +38,8 @@ nasm encodes every line of the seven files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
 default optimization and at `-O0`, back as the instruction the reader gives,
 and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
-outside its file (the panic routine, or grid_cell_at's callee in another
-file) is `e8` and a placeholder that the object leaves to the linker: its one
+outside its file (the panic routine) is `e8` and a placeholder that the
+object leaves to the linker: its one
 relocation, `R_X86_64_PC32` against that function with addend -4, makes the
 linked displacement the function's address less the next instruction's,
 which is the call the reader gives, and the check reads it so.
@@ -68,8 +68,9 @@ A check of a binary against the proved program is Graken's next step (A5).
   32-bit results depend only on the low halves.
 - `GooseAsm/WellKnownPort.lean`, `GooseAsm/ClampI16.lean` and
   `GooseAsm/AbsdiffU32.lean`: B2.1's proof pilot, three functions with
-  control flow that goose-goose d19ab72 moves to assembly under its
-  eligibility rule (not only with `--all`), each from its own
+  control flow that goose-goose's eligibility rules move to assembly (not
+  only with `--all`; since B2.4 each on its own, `--leaves`, as
+  `text/regen.sh` writes every file), each from its own
   `text/<name>/<name>.goose`, as qr_step is:
   - `well_known_port(port: u16) -> bool`, `port < 1024`: `xor eax, eax`,
     `cmp edi, 1024`, `setb al`, `ret`, a comparison kept as a value.
@@ -98,15 +99,19 @@ A check of a binary against the proved program is Graken's next step (A5).
   16 bits, and a `bool` is 0 or 1 in the low byte, as C passes a
   `uint8_t`.
 - `GooseAsm/GridCell.lean` and `GooseAsm/GridCellAt.lean`: B2.2's proof
-  pilot, a division with its panic path and a call, from one source,
-  `text/grid_cell/grid_cell.goose`, which goose-goose dce818b compiles to
-  `grid_cell.asm` (as its eligibility rule ships it) and `grid_cell_at.asm`
-  (with `--all`: the rule keeps in C a function whose call its C would
-  inline):
+  pilot, a division with its panic path, and since B2.4 an inlined call
+  tree, from one source, `text/grid_cell/grid_cell.goose`, which
+  goose-goose compiles to `grid_cell.asm` and `grid_cell_at.asm` (`//
+  regen.sh: --all`: B2.2's rule kept `grid_cell_at` in C, B2.4 writes both
+  with `--leaves` too, the same):
   - `grid_cell(i: u32, width: u32) -> u32`, `(i / width) << 16 | i %
     width`: `test esi, esi` and `je .Lpanic`, then one `div esi` for both
     the quotient and the remainder, `shl` and `or`; at `.Lpanic`, `sub rsp,
     8` and `call gg_asm_division_by_zero`, the C runtime's panic routine.
+    One `nop` before the `ret` and fifteen after it are goose-goose's
+    padding (the `ret` does not end at a multiple of 16 bytes, and the cold
+    panic path starts at one): X86WP steps through the first (`wpS_nop`),
+    and no path runs the others.
     hiss translates the function to a `Hiss.Res UInt32`, `.error
     .divByZero` for a zero width. `grid_cell_meets_code`, with no
     precondition on the width: the code returns hiss's value in `rax`,
@@ -114,22 +119,25 @@ A check of a binary against the proved program is Graken's next step (A5).
     `.divByZero`, control reaches the panic routine and does not come back
     to the caller: the contract's `ends`, the panic outcome below.
   - `grid_cell_at(i: u32, width: u32, origin: u32) -> u32`, `grid_cell(i,
-    width) + origin`: `push rbx` (`origin` is kept in `rbx` across the call,
-    and the push aligns the stack), `mov rbx, rdx`, `mov rdx, rcx` (the
-    stack base passed on), `call gg_function_1`, `add eax, ebx`, `pop rbx`,
-    `ret`. `grid_cell_at_meets_code` is proved from `grid_cell_meets_code`,
-    the callee's contract, at the call, by X86WP's call rule (`wpS_callHe`),
-    so the callee's code is not stepped again: the call's entry is the
-    callee's (its arguments, `rsp` a multiple of 16, the return slot and the
-    callee's 16 bytes split off the caller's 32, the pushed `rbx` and the
-    return cell framed out); after a return the rule gives the callee's
-    `res` and the registers System V keeps, `rbx` among them, and the frame
-    back; and the callee's `ends` is an exit of the caller as it stands:
-    hiss's `grid_cell_at` is `.divByZero` where its `grid_cell` is, so the
-    caller has the same panic outcome. The theorem places the callee's code
-    as its own: `{k k' : Nat} (hk : XInfixAt code k) (hk' : XInfixAt
-    GridCell.code k')`. The callee is assembly, proved; no contract of C
-    code is assumed, by either theorem.
+    width) + origin`: since B2.4 goose-goose inlines a callee its C
+    compilers would inline (one call site, a few nodes), so the file holds
+    no call. `mov r8, rdx` keeps `origin` where grid_cell's code, now its
+    own, leaves it; then that code, `test`, `je .Lpanic`, `mov`, `xor`,
+    `div`, `shl`, `or`; then `add eax, r8d` and `ret`; and grid_cell's
+    panic path at its own `.Lpanic` (`gg_function_2.Lpanic`).
+    `grid_cell_at_meets_code` steps through the whole tree as
+    `grid_cell_meets_code` steps through `grid_cell`, with GridCell's lemmas
+    about hiss's `grid_cell` (`grid_cell_ok`, `grid_cell_zero`): the return
+    is hiss's `grid_cell_at`, its `grid_cell` plus `origin`, and a zero width
+    is the same panic outcome, hiss's `grid_cell_at` failing as its
+    `grid_cell` does. Its statement is of the same shape as
+    `grid_cell_meets_code`'s, reservation 16. Until B2.4 (dce818b, with
+    `--all`) the function called `grid_cell`, and its theorem went through
+    `grid_cell_meets_code` at the call by X86WP's call rule (`wpS_callHe`),
+    the callee's placement a second hypothesis (`{k k' : Nat} (hk : XInfixAt
+    code k) (hk' : XInfixAt GridCell.code k')`). No theorem makes a call
+    now: the audit's checks of a callee's placement (below) are kept for the
+    next one. No contract of C code is assumed.
 
   **The panic outcome.** A function that divides can abort, and hiss
   translates it to a `Hiss.Res` (an `Except` whose error is the abort). Its
@@ -162,7 +170,7 @@ A check of a binary against the proved program is Graken's next step (A5).
 - `GooseAsm/Blocks.lean`: `asm_blocks NAME of CODE` declares the blocks of a
   file's code, cut before each label, and `NAME.code_eq : CODE = NAME.code`,
   which the kernel checks by unfolding: X86WP's `xrun` follows a jump only
-  into a block that starts with its label (`.Lpanic`, `.Lret`), so a proof
+  into a block that starts with its label (`.Lpanic`), so a proof
   steps through the blocks while its statement names the file's own
   program.
 - `GooseAsm/Flags.lean`: the lemmas between X86WP's flags and hiss's
@@ -256,9 +264,11 @@ System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
 registers are observed there, not in the contracts: with `r15` dropped
 from `SavedRegs` in a copy of Graken (X86WP's call rule, `afterCall_eq`,
 needs it, and was admitted with `sorry` for the test), the five theorems
-of B1 and B2.1, which make no call, still build on the standard axioms
-alone, and this section is the only thing that changes; `grid_cell_at`,
-which calls, goes through that call rule. Then come the panic routines an
+of B1 and B2.1, which make no call, still built on the standard axioms
+alone, and this section was the only thing that changed; `grid_cell_at`,
+which called until B2.4 inlined its callee, went through that call rule.
+No theorem calls now, so this section is where a change of `SavedRegs`
+shows. Then come the panic routines an
 `ends` may name, and `Hiss.Res`. The rest of the semantics, Kraken's instructions,
 is pinned by Graken's revision; the file names the toolchain and the
 revisions of Graken and hiss, so a bump changes it.
@@ -361,14 +371,24 @@ working tree, without `@REF`), and lists what changed. goose-goose writes
 a file for each function it takes (`-o out.c -s dir <name>.goose` names
 them `gg_function_<id>.asm`); regen.sh names each after its function, as
 the file's first line names it, and MANIFEST lists them all. The files are
-what the eligibility rule ships; a source with the line `// regen.sh:
---all` takes what `--all` adds too, and each file the rule ships must come
-out the same with `--all`. `text/qr_step` is goose-goose 3a33676's output,
-`text/well_known_port`, `text/clamp_i16` and `text/absdiff_u32` are
-d19ab72's (B2.1), `text/grid_cell` is dce818b's (B2.2: `grid_cell.asm` as
-the rule ships it, `grid_cell_at.asm` with `--all`), each of which emits the
-earlier files unchanged, and every spec is hiss 0.7.0+dev's (the fork's
-dev, ce5a3c7). Code emitted afresh for the same source changes the MANIFEST's
+each function as goose-goose takes it on its own (`--leaves`): B2.4's
+callers rule keeps in C a function that a caller staying in C would
+inline, and each source's `main` stays in C (it prints) and calls its
+functions, so under that rule a source ships no file; `--leaves` lifts that
+rule alone, as goose-goose's `make bench` times each function. A source
+with the line `// regen.sh: --all` takes what `--all` adds too, and each
+file `--leaves` writes must come out the same with `--all`. Each file is
+written with `--lines`: `%line N+0 asm/text/<name>/<name>.goose` before
+each run of instructions from line N of the source, the source named from
+the repository's root (`--line-prefix`), so that goose-asm's `-g` line
+tables point into the Goose source and no file carries a local path.
+Graken's reader takes such a line as an empty one, nasm and goose-asm
+assemble the same bytes with it as without, and regen.sh checks that each
+`%line` names the file's own source so. Every file is goose-goose
+3d553ef's (B2.4, call trees), and every spec is hiss 0.7.0+dev's (the
+fork's dev, ce5a3c7; hiss 0.7.3, upstream's release with our merged
+fixes, translates every source the same but for its version line, so the
+pin stays). Code emitted afresh for the same source changes the MANIFEST's
 SHA-256 in the proof's `asm_text_nasm` line and in `statements.txt` and, if
 it computes the result another way, the rewrites of the result step; a
 translation emitted afresh changes its SHA-256 in `statements.txt`.
