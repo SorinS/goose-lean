@@ -25,7 +25,8 @@ fi
 if [ $# -gt 0 ]; then case $1 in /*) out=$1 ;; *) out=$PWD/$1 ;; esac; fi
 cd "$(dirname "$0")"
 out=${out:-.lake/recheck.ndjson}
-theorems="GooseAsm.Add3.add3_meets_code GooseAsm.QrStep.qr_step_meets_code"
+theorems="GooseAsm.Add3.add3_meets_code GooseAsm.QrStep.qr_step_meets_code
+    GooseAsm.WellKnownPort.well_known_port_meets_code"
 if [ $mode = all ]; then
     bin=$(lake env lean --print-prefix)/bin
     lake env "$bin/leanexport" GooseAsm -- $theorems > "$out"
