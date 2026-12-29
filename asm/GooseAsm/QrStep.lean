@@ -32,7 +32,7 @@ namespace GooseAsm.QrStep
 -- emitted it, read when this module is built by Graken's NASM reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "91f04d78155eff0ad8e7d026bd26da52f4623187539027b762761e0990e1ba0e" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "2b09709a00983f21b21f2905531558aecc0e3d8233aa7f56fc26b2ae1e30d05e" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.qr_step

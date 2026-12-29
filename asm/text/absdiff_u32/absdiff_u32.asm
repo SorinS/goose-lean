@@ -2,6 +2,7 @@
 section .text
 global gg_function_1
 gg_function_1:
+%line 2+0 asm/text/absdiff_u32/absdiff_u32.goose
 	mov	edx, esi
 	sub	edx, edi
 	mov	eax, edi

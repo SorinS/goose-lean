@@ -34,7 +34,7 @@ namespace GooseAsm.WellKnownPort
 -- goose-goose emitted it, read when this module is built by Graken's NASM
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/well_known_port/MANIFEST" sha256 "6b4b8b93d9df52c2206d163106ddcaf15d76139e79456898fe10006dd9c55583" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/well_known_port/MANIFEST" sha256 "5b612ce88533c28220f075532e046da464d68208ae2661db3f26e46d29fb200d" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.well_known_port

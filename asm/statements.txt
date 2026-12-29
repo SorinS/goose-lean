@@ -160,8 +160,8 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.AbsdiffU32.code k →
         X86WP.Mech.Contract.Meets GooseAsm.AbsdiffU32.absC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.AbsdiffU32.code := GooseAsm.AbsdiffU32.text.fn.absdiff_u32, read by asm_text_nasm from text/absdiff_u32/MANIFEST, sha256 0d1219c5e71ac31a1246b7524b4b9a24712e9d92f58766f4bf1c8a2ca4a71948
-    0f05a9541e0900c4efc87bc818a71dc3a074ae2d12384b8729df68bfe788c167  absdiff_u32.asm
+  code: GooseAsm.AbsdiffU32.code := GooseAsm.AbsdiffU32.text.fn.absdiff_u32, read by asm_text_nasm from text/absdiff_u32/MANIFEST, sha256 cfc6921645390735a25dd872408845861984302052a72d64872f36d968ea75ff
+    fa5e6e05bce6b58c5f796a0c1486e9dcd13473b4c4524f340a00d7e0a6d3bee6  absdiff_u32.asm
     ⸨prog|
       gg_function_1:
       movl %esi, %edx
@@ -240,8 +240,8 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.ClampI16.code k →
         X86WP.Mech.Contract.Meets GooseAsm.ClampI16.clampC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.ClampI16.code := GooseAsm.ClampI16.text.fn.clamp_i16, read by asm_text_nasm from text/clamp_i16/MANIFEST, sha256 95b7208bf5b89659c65b4890c2b9fd58b1975cc1c00b99c347d1b0fcaf07b241
-    610616e973d264e83491a9e36f592a0dfe08e8731e4e65094d970d642c67ed21  clamp_i16.asm
+  code: GooseAsm.ClampI16.code := GooseAsm.ClampI16.text.fn.clamp_i16, read by asm_text_nasm from text/clamp_i16/MANIFEST, sha256 cc1382a2e25c875b388b4ea880358ea4e85b41f8438d410969756f6d62fda6e1
+    b71978f7ad29f229f97f003ebfc38717eb69f6910c92ee0498082429a371591b  clamp_i16.asm
     ⸨prog|
       gg_function_1:
       cmpl %edx, %edi
@@ -411,8 +411,8 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.QrStep.code k →
         X86WP.Mech.Contract.Meets GooseAsm.QrStep.qrC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.QrStep.code := GooseAsm.QrStep.text.fn.qr_step, read by asm_text_nasm from text/qr_step/MANIFEST, sha256 91f04d78155eff0ad8e7d026bd26da52f4623187539027b762761e0990e1ba0e
-    64980e22b6249254267a73b22498484065f98938f88633ca74a00ff75657c8e3  qr_step.asm
+  code: GooseAsm.QrStep.code := GooseAsm.QrStep.text.fn.qr_step, read by asm_text_nasm from text/qr_step/MANIFEST, sha256 2b09709a00983f21b21f2905531558aecc0e3d8233aa7f56fc26b2ae1e30d05e
+    01135de7eed06cb03de3d9f9122728f7f2ae42a9961958b02477d7a50964f1f0  qr_step.asm
     ⸨prog|
       gg_function_1:
       lea (%rdi, %rsi), %eax
@@ -461,8 +461,8 @@ def Hiss.Res : Type → Type :=
       X86WP.XInfixAt GooseAsm.WellKnownPort.code k →
         X86WP.Mech.Contract.Meets GooseAsm.WellKnownPort.wkpC 0
           (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.WellKnownPort.code := GooseAsm.WellKnownPort.text.fn.well_known_port, read by asm_text_nasm from text/well_known_port/MANIFEST, sha256 6b4b8b93d9df52c2206d163106ddcaf15d76139e79456898fe10006dd9c55583
-    c93ddf20e7c19e6bb23174a6b9b2eb8db29ad7dda5fa40df991138bce68905be  well_known_port.asm
+  code: GooseAsm.WellKnownPort.code := GooseAsm.WellKnownPort.text.fn.well_known_port, read by asm_text_nasm from text/well_known_port/MANIFEST, sha256 5b612ce88533c28220f075532e046da464d68208ae2661db3f26e46d29fb200d
+    3bfe6c3a32bf684b249c2e1ee670ea4101663372471f79aba78205119ed51bd9  well_known_port.asm
     ⸨prog|
       gg_function_1:
       xorl %eax, %eax

@@ -31,7 +31,7 @@ namespace GooseAsm.AbsdiffU32
 -- goose-goose emitted it, read when this module is built by Graken's NASM
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/absdiff_u32/MANIFEST" sha256 "0d1219c5e71ac31a1246b7524b4b9a24712e9d92f58766f4bf1c8a2ca4a71948" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/absdiff_u32/MANIFEST" sha256 "cfc6921645390735a25dd872408845861984302052a72d64872f36d968ea75ff" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.absdiff_u32

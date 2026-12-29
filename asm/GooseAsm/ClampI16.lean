@@ -33,7 +33,7 @@ namespace GooseAsm.ClampI16
 -- emitted it, read when this module is built by Graken's NASM reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/clamp_i16/MANIFEST" sha256 "95b7208bf5b89659c65b4890c2b9fd58b1975cc1c00b99c347d1b0fcaf07b241" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/clamp_i16/MANIFEST" sha256 "cc1382a2e25c875b388b4ea880358ea4e85b41f8438d410969756f6d62fda6e1" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.clamp_i16
