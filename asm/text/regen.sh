@@ -16,9 +16,8 @@
 #   path/to/goose-goose.git       that checkout's working tree, as it is
 #
 # or a stage-1 compiler already built (an executable file).
-# text/qr_step comes from goose-goose nasm-out 05a6e72
-# (~/Dev/Goose/goose-goose.git@nasm-out) and hiss 0.7.0+dev (our fork's dev
-# branch, ce5a3c7, ~/Dev/Goose/hiss-dev.git/bin/hiss).
+# text/qr_step comes from goose-goose 05a6e72 and hiss 0.7.0+dev (the dev
+# branch of github.com/SorinS/hiss, ce5a3c7).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
 src=${1:?$usage}
