@@ -32,9 +32,14 @@ each tool that needs it:
 5. nasm assembles the same file, and `link/` checks the program that links
    it against Goose's own code. goose-asm (0.3.1 or later), the assembler
    written in Goose, takes nasm's place through `ASM_NASM`: its objects are
-   nasm's byte for byte, and the link test passes the same with it.
+   nasm's byte for byte, and the link test passes the same with it. With
+   goose-asm 0.4.0's `-g --cfi` (CMake's flags, from `ASM_NASMFLAGS` when
+   the package is first configured) each object also carries a DWARF line
+   table, into the Goose source that the file's `%line` lines name, and an
+   `.eh_frame` entry for its function, so debuggers, profilers and
+   unwinders walk through the proved code as through the C around it.
 
-nasm encodes every line of the seven files as written: Doppio's decoder, as
+nasm encodes every line of the eight files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
 default optimization and at `-O0`, back as the instruction the reader gives,
 and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
@@ -163,14 +168,43 @@ A check of a binary against the proved program is Graken's next step (A5).
   code): every input either returns or reaches it, and which is hiss's
   `Res`. That the routine prints the message and exits, so never returns,
   is the C runtime's, not proved here; the link test checks it.
+- `GooseAsm/HashRounds.lean`: B2.4's proof pilot, a loop. The source,
+  `text/hash_rounds/hash_rounds.goose`, advances `h` by `n` rounds of `h *
+  31 + 7` with `for i in 0..n`, a loop whose body never reads its binding;
+  goose-goose (`// regen.sh: --all`: its eligibility rule keeps every loop
+  in C, which the C compilers close, unroll or vectorize) counts it down to
+  0 as B2.4 lays such a loop out, rotated, its test at the bottom and a copy
+  before it: `mov rax, rsi`, `test rdi, rdi`, `je .L3`; at `.L1` a round,
+  `mov rdx, rax`, `shl rdx, 5`, `sub rdx, rax`, `lea rax, [rdx+7]`, then
+  `add rdi, -1` and `jne .L1`, the add's flags the test; at `.L3`, `ret`.
+  hiss translates the loop to a `for` over Lean's legacy range `[0 :
+  n.toNat - 0]` in `Id.run do`. `hash_rounds_meets_code`: hiss's
+  `hash_rounds` is in `rax`, the arguments in the whole of `rdi` and
+  `rsi`. The loop is cut at its head, a cut for each number of rounds done
+  (`Cut.loop i` at `gg_function_1.L1`); X86WP's fixpoint asks of each cut's
+  region only that every run from it returns or reaches a cut with a
+  smaller measure, so the proof is two regions, the entry's and the
+  head's, and no induction of its own. At `.loop i`: `i < n`, `rdi` is `n
+  - i` as a number, `rax` is the round repeated `i` times (`Nat.repeat`),
+  and the entry's `rsp`, callee-saved registers and direction flag are
+  kept; the measure is `n - i`. The section below takes it as the template
+  for later loop proofs.
 - `GooseAsm/Div.lean`: hiss's `/` and `%` of `u32`s (`Hiss.div`,
   `Hiss.emod`) as `BitVec`'s unsigned division and remainder of the bits,
   what `div` leaves in `eax` and `edx` (X86WP's `wpS_divl_hi0`), for a
   divisor that is not zero, and `.divByZero` for one that is.
+- `GooseAsm/Range.lean`: hiss's `for` over a range as a repetition. Lean's
+  own lemmas take the `for` to a fold over `List.range'`
+  (`Std.Legacy.Range.forIn_eq_forIn_range'`, `List.forIn_pure_yield_eq_foldl`);
+  `foldl_const` takes a fold that never reads its elements to `Nat.repeat`
+  of its step, and `foldl_range'_succ` a fold that does to the fold one
+  element shorter and the step at the next index: the two forms a loop
+  invariant states.
 - `GooseAsm/Blocks.lean`: `asm_blocks NAME of CODE` declares the blocks of a
   file's code, cut before each label, and `NAME.code_eq : CODE = NAME.code`,
   which the kernel checks by unfolding: X86WP's `xrun` follows a jump only
-  into a block that starts with its label (`.Lpanic`), so a proof
+  into a block that starts with its label (`.Lpanic`, a loop's `.L1` and
+`.L3`), so a proof
   steps through the blocks while its statement names the file's own
   program.
 - `GooseAsm/Flags.lean`: the lemmas between X86WP's flags and hiss's
@@ -190,7 +224,8 @@ A check of a binary against the proved program is Graken's next step (A5).
   `bool` result as the byte C passes (`toBitVec_toUInt8`).
 - `link/`: a Goose program linking the proved files themselves and checking
   them against Goose's own code on a million random inputs each (for
-  `grid_cell` and `grid_cell_at`, widths that are not zero):
+  `grid_cell` and `grid_cell_at`, widths that are not zero; for
+  `hash_rounds`, up to 1,023 rounds):
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
   `CMakeLists.txt` assembles `../../text/add3.asm` and each
@@ -203,13 +238,12 @@ A check of a binary against the proved program is Graken's next step (A5).
   `--prefix <name>_` gives each file's symbol its file's name
   (`clamp_i16_gg_function_1`), in the object's symbol table alone: the code
   is the same bytes. The two files of `text/grid_cell` take one prefix,
-  `grid_cell_`, which nasm gives to the names they call too, so
-  `grid_cell_at`'s call reaches `grid_cell_gg_function_1`, and a zero
+  `grid_cell_`, which nasm gives to the names they call too, so each zero
   width's call reaches `grid_cell_gg_asm_division_by_zero`, which
   `proved/panic.c` defines as goose-goose's C defines
   `gg_asm_division_by_zero`. `link/panic.sh PROGRAM` runs the program with
   `divide-by-zero grid_cell` and `divide-by-zero grid_cell_at`, the panic
-  through the call, and each must end as goose-goose's C ends on a zero
+  of the inlined division, and each must end as goose-goose's C ends on a zero
   divisor: nothing on stdout, `goose runtime error: division by zero` on
   stderr, exit status 1. A call of a function outside its file is nasm's
   `call f`, an `R_X86_64_PC32` relocation, which an executable takes (as
@@ -221,8 +255,8 @@ A check of a binary against the proved program is Graken's next step (A5).
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the seven),
-with everything they depend on (9,057 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the eight),
+with everything they depend on (9,144 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -392,6 +426,101 @@ pin stays). Code emitted afresh for the same source changes the MANIFEST's
 SHA-256 in the proof's `asm_text_nasm` line and in `statements.txt` and, if
 it computes the result another way, the rewrites of the result step; a
 translation emitted afresh changes its SHA-256 in `statements.txt`.
+
+## A loop proof, as a template
+
+What `hash_rounds_meets_code` needed, for the loops after it.
+
+**Which loops can be proved.** A specification is hiss's translation, and
+hiss 0.7.0+dev (and 0.7.3, the same) translates:
+
+- `for i in lo..hi` and `for i in n` to Lean's `for` over the legacy range
+  `[0 : c]`, `c` the trip count (`hi.toNat - lo.toNat` for 64-bit bounds,
+  `Hiss.rangeCount lo hi` of the bounds cast to `Int64` for narrower ones),
+  in `Id.run do`, the loop's state a `let mut` and the binding `let i :=
+  lo + _h0`, cast to its type. That `for` is `Std.Legacy.Range.forIn'`, a
+  structural recursion on a fuel: its equations are there to use. These
+  loops can be proved now.
+- `while` to Lean's `while`, `Lean.Loop.forIn`, a `partial` definition, and
+  a recursive function (tail calls among them, which goose-goose makes a
+  loop) to a `partial def`: the kernel sees neither's body, so nothing can
+  be proved about them. hiss's `--bounded-loops` turns a `while i < n { ...;
+  i += 1; }` into a `for` over `Hiss.rangeCount i n`; recursion needs hiss to
+  emit a terminating definition (a fuel, or `termination_by`) first.
+- `for x in s` over a slice to a `for` over the `Array`: provable, with the
+  slice's memory in the contract, a shape the statement audit does not
+  know yet (a slice argument, a pointer and a length, and a `pre` that
+  reads memory), to be added to it with the first such proof.
+
+**The specification as a function of the trip count.** `unfold` the
+function, then `simp only [Std.Legacy.Range.forIn_eq_forIn_range',
+List.forIn_pure_yield_eq_foldl, Id.run_bind, Id.run_pure]` (Lean's lemmas:
+the range to `List.range'`, a body that always yields to a fold), then
+`Range.foldl_const` where the body never reads its binding (`Nat.repeat
+step c init`) or `Range.foldl_range'_succ` where it does, and the range's
+size (`List.length_range'`, `Std.Legacy.Range.size`): `hash_rounds_eq`,
+`hash_rounds n h = Nat.repeat round n.toNat h`. A body with `break`,
+`continue` or `return` does not always yield: take `List.forIn_cons` one
+step at a time instead of the fold.
+
+**The code's shape.** B2.4 lays a loop out rotated: the entry tests the
+count and jumps past the loop (`test rdi, rdi`, `je .L3`), the head `.L1`
+is the body, and the back edge tests the flags of the body's last
+arithmetic (`add rdi, -1`, `jne .L1`), which X86WP's normaliser gives as
+`(rdi - 1#64 == 0#64) = false`. A loop that never reads its binding
+counts `hi - lo` down to 0 in a 64-bit register (a narrower count is
+zero-extended into it first).
+
+**The cut table and the invariant.** `inductive Cut | entry | loop (i :
+Nat)`, a cut at the head for each number of trips done, as Doppio cuts its
+loops; `lab` gives the head's label as Graken's reader scopes it,
+`gg_function_<id>.L<k>`. The invariant at `.loop i`, `pre`:
+
+- what the entry gave and the code keeps: `rsp = t.rsp`, `SavedRegs t s`,
+  `s.df = false`, `Kept t s`, `RdOK rsp 8`;
+- the trips' bound, `i < n`: the head is reached only with a trip to go;
+- the count register as the trips to go, as a number: `rdi.toNat = n.toNat
+  - i`, which `bv_omega` relates to `i` and `n`, and which shows that
+  `rdi - 1` neither wraps nor is 0 but at the last trip;
+- each register of the loop's state as hiss's state after `i` trips:
+  `rax.toBitVec = (Nat.repeat round i h).toBitVec`. Indexing the cut by
+  `i`, a ghost, names that state with no existential.
+
+`mem` is the entry's memory assertion, here with nothing to change (a loop
+over memory says there what `i` trips have written); `meas` is the trips
+to go, `n - i`, and `n + 1` at the entry. The invariant stays in the cut
+table: the contract is of the audited shape (arguments in registers, the
+result hiss's function), so the statement audit needed no new shape.
+
+**The regions and the tactics.** Each region is `have hk : XInfixAt
+blocks.code k := blocks.code_eq ▸ hk` (`asm_blocks`: `xrun` follows a jump
+only into a block that starts with its label), `xenter hk`, `obtain` the
+cut's facts, `xrun hk`. `xrun` follows the jumps and fall-throughs into
+blocks that are not cuts (`.L3`) and stops at a jump into a cut and at
+`ret`, one goal for each path, its branch condition an inaccessible
+hypothesis (`rename_i`, then `simpa using` makes `(a == b) = false` an
+`a ≠ b`). At a jump into the head, `xcut (.loop (i + 1))` leaves three
+goals: the invariant (the kept facts reused, the count's by `bv_omega`, the
+state's by the step lemma), the memory (`exact hm`) and the measure
+(`omega`). At a `ret`, `xend` and the contract's return lemma
+(`rounds_ret`), `xsep` for the memory. The step lemma is the body as the
+code computes it, `round_toBitVec`: `(round r).toBitVec = r.toBitVec <<< 5
+- r.toBitVec + 7#64`, by `BitVec.shiftLeft_eq_mul_twoPow` and `bv_omega`;
+`bv_omega` is `omega` on the bits' numbers, on the standard axioms, unlike
+`bv_decide`.
+
+**No lemma was added to Graken or X86WP.** X86WP's rules step through the
+body, the flags of `add` and the back edge, and its cut fixpoint
+(`Cuts.runs_label`), `xenter`, `xcut` and `xend` do the rest. The new
+lemmas are GooseAsm's: `Range.lean` for hiss's `for`, and the module's own
+step and specification lemmas.
+
+**Next shapes.** A 32-bit count: the same invariant, with `Hiss.rangeCount
+0 (cast n) = n.toNat` for hiss's count. A loop that reads its binding
+(`s += i`, B2.4 counts it up and compares): a second register as `lo + i`
+in the invariant, and `foldl_range'_succ`. Nested loops: an inner cut
+indexed by both counts, the measure lexicographic (`X86WP.Loop.lex`). A
+loop over a slice: the slice's points-to in `pre` and in the cut's `mem`.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.
