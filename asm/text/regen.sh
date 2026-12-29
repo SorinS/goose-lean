@@ -6,17 +6,42 @@
 # changed .asm changes MANIFEST's SHA-256, which the proof's asm_text_nasm
 # line pins, so the proof is then checked again by lake build.
 #
-#   text/regen.sh path/to/goose-goose path/to/hiss
+#   text/regen.sh GOOSE_GOOSE path/to/hiss
 #
-# goose-goose is a stage-1 compiler built from goose-goose.git with make.
-# text/qr_step comes from goose-goose nasm-out 05a6e72 and hiss 0.7.0+dev
-# (our fork's dev branch, ce5a3c7, ~/Dev/Goose/hiss-dev.git/bin/hiss).
+# GOOSE_GOOSE is goose-goose's source, from which a stage-1 compiler is built
+# in a temporary directory with goose-goose's make (and the goose on PATH):
+#
+#   path/to/goose-goose.git@REF   the commit REF (a branch, tag or commit) of
+#                                 that repository, taken by git archive
+#   path/to/goose-goose.git       that checkout's working tree, as it is
+#
+# or a stage-1 compiler already built (an executable file).
+# text/qr_step comes from goose-goose nasm-out 05a6e72
+# (~/Dev/Goose/goose-goose.git@nasm-out) and hiss 0.7.0+dev (our fork's dev
+# branch, ce5a3c7, ~/Dev/Goose/hiss-dev.git/bin/hiss).
 set -e
-usage="usage: text/regen.sh path/to/goose-goose path/to/hiss"
-gg=$(cd "$(dirname "${1:?$usage}")" && pwd)/$(basename "$1")
+usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
+src=${1:?$usage}
 hiss=$(cd "$(dirname "${2:?$usage}")" && pwd)/$(basename "$2")
-cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+case $src in
+*@*)
+    repo=${src%@*}; ref=${src##*@}
+    echo "goose-goose: $ref = $(git -C "$repo" rev-parse --short "$ref^{commit}") of $repo"
+    mkdir "$tmp/gg" && git -C "$repo" archive "$ref" | tar -x -C "$tmp/gg"
+    make -s -C "$tmp/gg" stage1 > /dev/null; gg=$tmp/gg/build/stage1 ;;
+*)
+    if [ -d "$src" ]; then
+        echo "goose-goose: the working tree of $src ($(git -C "$src" describe --always --dirty 2>/dev/null || echo 'not a git checkout'))"
+        mkdir "$tmp/gg" && (cd "$src" && tar -c --exclude=./.git --exclude=./build .) | tar -x -C "$tmp/gg"
+        make -s -C "$tmp/gg" stage1 > /dev/null; gg=$tmp/gg/build/stage1
+    else
+        gg=$(cd "$(dirname "$src")" && pwd)/$(basename "$src")
+        [ -x "$gg" ] || { echo "$usage" >&2; exit 2; }
+        echo "goose-goose: the stage-1 compiler $gg"
+    fi ;;
+esac
+cd "$(dirname "$0")/.."
 for src in text/*/*.goose; do
     dir=$(dirname "$src"); name=$(basename "$src" .goose)
     rm -rf "$tmp/s" && mkdir "$tmp/s"
