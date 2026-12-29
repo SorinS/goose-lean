@@ -6,3 +6,5 @@ import GooseAsm.AbsdiffU32
 import GooseAsm.GridCell
 import GooseAsm.GridCellAt
 import GooseAsm.Blocks
+import GooseAsm.HashRounds
+import GooseAsm.Range
