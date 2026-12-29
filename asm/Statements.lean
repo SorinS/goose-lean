@@ -27,8 +27,9 @@ The checks fail the run, after the file is written: the shape of the type (one h
 placement), the axioms, the files the code was read from, the specification's link to the same
 source, and four of the contract's fields: `args` assumes one register per argument as System V
 passes it and nothing more; `pre`, `args` and `acc` read neither the result register nor the
-specification, so none assumes the result; `res` is hiss's function of the arguments in at least the
-result type's bits of `rax`; and `ends` is `False`, no outcome but the return.
+specification, so none assumes the result, and every piece of `pre` and `acc` reads the entry state,
+so neither assumes anything of the arguments alone; `res` is hiss's function of the arguments in at
+least the result type's bits of `rax`; and `ends` is `False`, no outcome but the return.
 -/
 
 open Lean Meta
@@ -461,6 +462,25 @@ def checkAssumption (env : Environment) (what : String) (field : Expr) (ghost : 
         return some s!"{what} names the specification {f}: it would assume the result"
     return none
 
+/-- The `∗`-pieces of a separation assertion. -/
+partial def sepPieces (e : Expr) : List Expr :=
+  if e.isAppOfArity ``X86WP.Heap.SepProp.sepConj 2 then sepPieces e.appFn!.appArg! ++ sepPieces e.appArg!
+  else [e]
+
+/-- **No precondition on the arguments alone**: every conjunct of `acc`, and every `∗`-piece of `pre`,
+reads the entry state, or is `True` (`emp`). A piece about the ghost alone (`x.a ≠ 0`, `⌜x.a ≠ 0⌝`)
+would narrow the inputs the theorem covers, an inferred precondition kept out of `args`; an access
+fact or a points-to is stated through the registers (`RdOK t.regs.rdi.toBitVec n`). -/
+def checkGhostOnly (env : Environment) (what : String) (field : Expr) (ghost : Name) (sep : Bool) :
+    MetaM (Option String) := do
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t (.const ``Kraken.X64.MachineData []) fun t => do
+    let body := expand env (field.beta #[x, t])
+    let (pieces, unit) := if sep then (sepPieces body, ``X86WP.Heap.SepProp.emp) else (conjuncts body, ``True)
+    for c in pieces do
+      unless c.isConstOf unit || c.containsFVar t.fvarId! do
+        return some s!"{what}: `{← pp c 0}` reads no entry state: a precondition on the arguments alone"
+    return none
+
 /-- **The arguments**: `args` is one equation per field of the ghost structure, in order, between the
 field and the bits of its System V register that the field's type is passed in: the whole register
 for a 64-bit value, the low half for a 32-bit one, and the low half extended as the type is (zero- or
@@ -695,6 +715,8 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
       checkAssumption env "pre" fields[0]! s.ghost specFn,
       checkAssumption env "args" fields[1]! s.ghost specFn,
       checkAssumption env "acc" fields[5]! s.ghost specFn,
+      checkGhostOnly env "pre" fields[0]! s.ghost true,
+      checkGhostOnly env "acc" fields[5]! s.ghost false,
       checkArgs env fields[1]! s.ghost,
       checkEnds env fields[4]! s.ghost]
     for c in checks do

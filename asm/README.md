@@ -165,9 +165,10 @@ full: X86WP's `Contract.Meets` and what it is made of, `Contract.Outcome`,
 System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
 `Reserve`, `Owned`) and the placement (`XInfixAt`). The callee-saved
 registers are observed there, not in the contracts: with `r15` dropped
-from `SavedRegs` in Graken (and its call rule, which needs it, patched),
-the five theorems still build on the standard axioms alone, and this
-section is what changes. The rest of the semantics, Kraken's instructions,
+from `SavedRegs` in a copy of Graken (X86WP's call rule, `afterCall_eq`,
+needs it, and was admitted with `sorry` for the test), the five theorems,
+which make no call, still build on the standard axioms alone, and this
+section is the only thing that changes. The rest of the semantics, Kraken's instructions,
 is pinned by Graken's revision; the file names the toolchain and the
 revisions of Graken and hiss, so a bump changes it.
 
@@ -190,6 +191,10 @@ The run fails, after writing the file, if:
 - `pre`, `args` or `acc` reads the entry state other than through the
   argument registers and `rsp`, so never `rax`, or names the
   specification: none may assume the result;
+- a conjunct of `acc` or a `∗`-piece of `pre` reads no entry state
+  (`x.a ≠ 0`, `⌜x.a ≠ 0⌝`): a precondition on the arguments alone would
+  narrow the inputs covered, outside `args`, so an access fact or a
+  points-to is stated through the registers (`RdOK t.regs.rdi.toBitVec n`);
 - `res` does not say that the low w bits of `rax` are hiss's function,
   named, of the ghost's fields in order, w at least the result type's
   width and the value zero- or sign-extended above it; the function is
@@ -207,10 +212,12 @@ source that is not on the list fails.
 The checks leave to the reviewer of the diff: the program (code emitted
 afresh has another MANIFEST hash, and its instructions are printed); the
 content of a specification, shown by its body and hash; `post`, and what
-`pre` and `acc` say of memory beyond the registers they read (all `emp`
-and `True` now); the narrow-args convention itself, an explicit
-assumption; the stack reservation, bounded but not fixed; add3's `res`;
-and the convention, on a Graken bump.
+a piece of `pre` or `acc` says once it reads a register (the checks see
+which registers, not what is said of them, so a ghost condition joined
+to a register read in one piece passes; all are `emp` and `True` now);
+the narrow-args convention itself, an explicit assumption; the stack
+reservation, bounded but not fixed; add3's `res`; and the convention, on
+a Graken bump.
 
 CI runs `./statements.sh --check` after `lake build`: it writes the
 statements again and fails on any difference from the committed file, or
