@@ -3,4 +3,5 @@ import GooseAsm.QrStep
 import GooseAsm.WellKnownPort
 import GooseAsm.ClampI16
 import GooseAsm.AbsdiffU32
+import GooseAsm.GridCell
 import GooseAsm.Blocks
