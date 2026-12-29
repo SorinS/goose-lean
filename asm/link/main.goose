@@ -1,6 +1,9 @@
 // The routines of the proved NASM files against Goose's own code, on random
-// inputs.
+// inputs. With the arguments `divide-by-zero grid_cell` (or `grid_cell_at`),
+// the routine is called with a zero width instead, and must not return: the
+// process ends in the C runtime's panic routine, as panic.sh checks.
 import std;
+import os;
 import proved from "./proved";
 
 fn reference(a: u64) -> u64 { return a + 3; }
@@ -30,7 +33,34 @@ fn absdiff_u32(a: u32, b: u32) -> u32 {
     return a - b;
 }
 
+// text/grid_cell/grid_cell.goose's functions.
+fn grid_cell(i: u32, width: u32) -> u32 {
+    let row = i / width;
+    let col = i % width;
+    return (row << 16) | col;
+}
+fn grid_cell_at(i: u32, width: u32, origin: u32) -> u32 {
+    return grid_cell(i, width) + origin;
+}
+
+// The zero divisor's path: nothing printed first, and nothing after but a
+// return that must not happen.
+fn divide_by_zero(which: const u8[:]) {
+    if which == "grid_cell" {
+        let r = proved::grid_cell_gg_function_1(100, 0, 0);
+        print("grid_cell returned ", r, " on a zero width");
+    } else if which == "grid_cell_at" {
+        let r = proved::grid_cell_gg_function_2(100, 0, 0x00020005, 0);
+        print("grid_cell_at returned ", r, " on a zero width");
+    } else {
+        print("divide-by-zero: grid_cell or grid_cell_at, not ", which);
+    }
+    exit(2);
+}
+
 fn main() {
+    let argv = args();
+    if argv.len == 3 && argv[1] == "divide-by-zero" { divide_by_zero(argv[2]); }
     var x: u64 = 0x9E3779B97F4A7C15;
     var bad = 0;
     for i in 1000000 {
@@ -79,5 +109,22 @@ fn main() {
     }
     print("absdiff_u32: ", proved::absdiff_u32_gg_function_1(3, 10, 0), " ", proved::absdiff_u32_gg_function_1(0, 0xffffffff, 0),
           "; 1000000 random inputs, ", abad, " differ");
-    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 { exit(1); }
+    var gbad = 0;
+    var gatbad = 0;
+    for i in 1000000 {
+        x = x ^ (x << 13); x = x ^ (x >> 7); x = x ^ (x << 17);
+        let n = x as! u32;
+        // widths of every size, small ones every fourth time, never zero
+        // (Goose's own / would panic)
+        let w = if (i & 3) == 0 { ((x >> 32) as! u32) & 0xff } else { (x >> 32) as! u32 };
+        let width = if w == 0 { 1 } else { w };
+        let origin = (x >> 16) as! u32;
+        if proved::grid_cell_gg_function_1(n, width, 0) != grid_cell(n, width) { gbad++; }
+        if proved::grid_cell_gg_function_2(n, width, origin, 0) != grid_cell_at(n, width, origin) { gatbad++; }
+    }
+    print("grid_cell: ", proved::grid_cell_gg_function_1(10, 3, 0), " ", proved::grid_cell_gg_function_1(0xffffffff, 1, 0),
+          "; 1000000 random inputs, ", gbad, " differ");
+    print("grid_cell_at: ", proved::grid_cell_gg_function_2(10, 3, 0x00020005, 0),
+          "; 1000000 random inputs, ", gatbad, " differ");
+    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 || gbad != 0 || gatbad != 0 { exit(1); }
 }

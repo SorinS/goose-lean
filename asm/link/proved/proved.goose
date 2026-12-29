@@ -12,3 +12,10 @@ extern fn well_known_port_gg_function_1(port: u16, base: i64) -> bool;
 extern fn clamp_i16_gg_function_1(x: i16, lo: i16, hi: i16, base: i64) -> i16;
 // GooseAsm/AbsdiffU32.lean: rax = absdiff_u32(a, b).
 extern fn absdiff_u32_gg_function_1(a: u32, b: u32, base: i64) -> u32;
+// GooseAsm/GridCell.lean: rax = grid_cell(i, width); a zero width enters the
+// panic routine, panic.c's grid_cell_gg_asm_division_by_zero, which exits.
+extern fn grid_cell_gg_function_1(i: u32, width: u32, base: i64) -> u32;
+// GooseAsm/GridCellAt.lean: rax = grid_cell_at(i, width, origin), through a
+// call of grid_cell_gg_function_1, to which it passes the frame base; a zero
+// width panics there.
+extern fn grid_cell_gg_function_2(i: u32, width: u32, origin: u32, base: i64) -> u32;

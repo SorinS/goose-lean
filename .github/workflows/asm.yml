@@ -71,3 +71,8 @@ jobs:
           # The objects carry .note.GNU-stack (proved/CMakeLists.txt): the
           # stack stays not executable.
           test "$(readelf -lW t | awk '/GNU_STACK/ { print $7 }')" = RW
+      # grid_cell.asm with a zero width, and grid_cell_at.asm through its call
+      # of it, must end as goose-goose's C does: the runtime's message on
+      # stderr, exit status 1.
+      - name: A zero divisor ends in the C runtime's panic
+        run: sh panic.sh ./t
