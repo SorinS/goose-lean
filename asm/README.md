@@ -30,12 +30,14 @@ each tool that needs it:
    theorem says it meets a System V contract whose result is the
    specification.
 5. nasm assembles the same file, and `link/` checks the program that links
-   it against Goose's own code. Another assembler can take nasm's place
-   through `ASM_NASM` (goose-asm, once it writes ELF).
+   it against Goose's own code. goose-asm (0.3.1 or later), the assembler
+   written in Goose, takes nasm's place through `ASM_NASM`: its objects are
+   nasm's byte for byte, and the link test passes the same with it.
 
 nasm encodes every line of the five files as written: Doppio's decoder, as
-the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its default optimization and at `-O0`, back
-as the instruction the reader gives, and nasm 2.14.02 writes the same bytes.
+the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
+default optimization and at `-O0`, back as the instruction the reader gives,
+and nasm 2.14.02 writes the same bytes.
 A check of a binary against the proved program is Graken's next step (A5).
 
 - `text/`: the assembly the proofs are about, in NASM syntax. Each
