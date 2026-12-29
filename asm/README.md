@@ -1,9 +1,9 @@
 # goose-lean/asm
 
 Assembly proofs for goose-goose's code, on Graken (github.com/SorinS/goose-graken,
-pinned at 97fb504): Kraken's x86-64 semantics with Doppio's program logic X86WP
+pinned at 572d501): Kraken's x86-64 semantics with Doppio's program logic X86WP
 and its readers, copied with attribution into a fork of our own, and Graken's
-own reader of NASM text. And routines proved against contracts. Its own Lake
+own reader of NASM text, which takes goose-goose's `%line` lines since 572d501. And routines proved against contracts. Its own Lake
 project (Lean 4.37.1),
 separate from goose-lean's metatheory, which keeps its no-dependency rule.
 hiss's Lean library is a dependency, from the dev branch of our fork
