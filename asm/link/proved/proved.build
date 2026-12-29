@@ -1,5 +1,4 @@
-// The proved assembly itself, not a copy: text/add3.s and text/qr_step/qr_step.s,
-// as their MANIFESTs pin them. x86-64 SysV only. The file has no .note.GNU-stack (AsmRead takes no
-// such section), so the assembler is told the stack is not executable.
-c_sources_linux = ["../../text/add3.s", "../../text/qr_step/qr_step.s"];
-c_flags_cc_linux = ["-Wa,--noexecstack"];
+// The proved NASM files themselves, not copies: text/add3.asm and
+// text/qr_step/qr_step.asm, as their MANIFESTs pin them, assembled by CMake's
+// NASM support (CMakeLists.txt beside this file). x86-64 Linux only.
+cmake_target = "proved";

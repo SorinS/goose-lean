@@ -1,11 +1,11 @@
-// add3 and qr_step from the proved assembly against Goose's own code, on random
-// inputs.
+// add3 and qr_step from the proved NASM files against Goose's own code, on
+// random inputs.
 import std;
 import proved from "./proved";
 
 fn reference(a: u64) -> u64 { return a + 3; }
 
-// text/qr_step/qr_step.goose's function, which goose-goose compiled to qr_step.s.
+// text/qr_step/qr_step.goose's function, which goose-goose compiled to qr_step.asm.
 fn qr_step(a: u32, b: u32, d: u32) -> u32 {
     let s = a + b;
     let t = d ^ s;
