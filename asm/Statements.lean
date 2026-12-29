@@ -22,6 +22,13 @@ four things say, and the file pins each of them:
 and the convention: X86WP's `Contract.Meets` and the System V conditions it is made of (the callee-
 saved registers, the stack, the return), printed once. The rest of the semantics is pinned by the
 Graken and hiss revisions and the toolchain, which the file names, so that a bump changes the file.
+
+The checks fail the run, after the file is written: the shape of the type (one hypothesis, the
+placement), the axioms, the files the code was read from, the specification's link to the same
+source, and four of the contract's fields: `args` assumes one register per argument as System V
+passes it and nothing more; `pre`, `args` and `acc` read neither the result register nor the
+specification, so none assumes the result; `res` is hiss's function of the arguments in at least the
+result type's bits of `rax`; and `ends` is `False`, no outcome but the return.
 -/
 
 open Lean Meta
@@ -45,6 +52,14 @@ def convention : List Name := [
   ``Kraken.X64.SysV.Call, ``Kraken.X64.SysV.Ret, ``Kraken.X64.SysV.SavedRegs,
   ``Kraken.X64.Stack.EntryAligned, ``Kraken.X64.Stack.RetCell, ``Kraken.Stack.Reserve,
   ``Kraken.Stack.Owned]
+
+/-- System V's integer argument registers, in order. -/
+def argRegs : List Name := [``Kraken.X64.Reg64s.rdi, ``Kraken.X64.Reg64s.rsi, ``Kraken.X64.Reg64s.rdx,
+  ``Kraken.X64.Reg64s.rcx, ``Kraken.X64.Reg64s.r8, ``Kraken.X64.Reg64s.r9]
+
+/-- The registers an assumption (`pre`, `args`, `acc`) may read of the entry state: the argument
+registers and `rsp`. Not `rax`, which holds the result, nor the flags. -/
+def entryRegs : List Name := argRegs ++ [``Kraken.X64.Reg64s.rsp]
 
 /-- A theorem's stack reservation `d` is below this. From `2 ^ 64` up every contract is met
 (`Contract.Meets.of_large`), and just below that no entry state admits the reservation either. -/
@@ -108,6 +123,41 @@ def pair? (e : Expr) : Option (Expr × Expr) :=
   | .const ``Prod.mk _, #[_, _, a, b] => some (a, b)
   | _, _ => none
 
+/-- The conjuncts of a proposition. -/
+partial def conjuncts (e : Expr) : List Expr :=
+  if e.isAppOfArity ``And 2 then conjuncts e.appFn!.appArg! ++ conjuncts e.appArg! else [e]
+
+/-- `e` with GooseAsm's own definitions unfolded (not hiss's translations, not structure projections),
+and the reducible definitions of the libraries the contracts are written with (Kraken's and X86WP's
+abbreviations): what the checks below read, so that no helper hides a field's content from them. -/
+partial def expand (env : Environment) (e : Expr) (fuel : Nat := 64) : Expr :=
+  let value? (n : Name) (ls : List Level) : Option Expr := do
+    let .defnInfo d ← env.find? n | none
+    guard (env.getProjectionFnInfo? n).isNone
+    let m ← moduleOf env n
+    guard !((`GooseAsm.Spec).isPrefixOf m)
+    guard ((`GooseAsm).isPrefixOf m ||
+      (![`Init, `Std, `Lean].contains m.getRoot && getReducibilityStatusCore env n == .reducible))
+    return d.value.instantiateLevelParams d.levelParams ls
+  let e' := e.replace fun sub =>
+    match sub.getAppFn with
+    | .const n ls => (value? n ls).map (·.beta sub.getAppArgs)
+    | _ => none
+  if e' == e || fuel == 0 then e else expand env e' (fuel - 1)
+
+/-- How `e` reads the state `t`: the registers it reads as `Reg64s.<r> (MachineData.regs t)`, and
+whether it reads `t` in any other way (the whole register file, the flags, `t` passed to a function). -/
+partial def reads (t : Expr) : Expr → List Name × Bool
+  | .app (.const r []) (.app (.const ``Kraken.X64.MachineData.regs []) a) =>
+    if a == t then ([r], false) else reads t a
+  | .app f a => join (reads t f) (reads t a)
+  | .lam _ ty b _ | .forallE _ ty b _ => join (reads t ty) (reads t b)
+  | .letE _ ty v b _ => join (reads t ty) (join (reads t v) (reads t b))
+  | .mdata _ b | .proj _ _ b => reads t b
+  | e => ([], e == t)
+where
+  join (a b : List Name × Bool) : List Name × Bool := (a.1 ++ b.1, a.2 || b.2)
+
 /-! ## Goose's types, as hiss translates them -/
 
 def leanType? : String → Option Name
@@ -123,6 +173,10 @@ def typeWidth? : Name → Option Nat
   | ``UInt32 | ``Int32 => some 32
   | ``UInt64 | ``Int64 => some 64
   | _ => none
+
+def signed : Name → Bool
+  | ``Int8 | ``Int16 | ``Int32 | ``Int64 => true
+  | _ => false
 
 /-- The arguments and result of a function type with no dependency. -/
 partial def arrows : Expr → List Expr × Expr
@@ -343,6 +397,14 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
   return .ok { fn, module, file, fileSha := ← sha256File file, header, source,
                sourceSha := ← sha256File source, resultWidth, result := r }
 
+/-- `UInt64.toBitVec (Reg64s.<r> (MachineData.regs t))`, a register read as a bit vector. -/
+def regBits (r : Name) (t : Expr) : Expr :=
+  mkApp (.const ``UInt64.toBitVec []) (mkApp (.const r []) (mkApp (.const ``Kraken.X64.MachineData.regs []) t))
+
+/-- The low `w` bits of a 64-bit vector. -/
+def low (w : Nat) (v : Expr) : MetaM Expr :=
+  if w == 64 then pure v else mkAppM ``BitVec.setWidth #[mkNatLit w, v]
+
 /-- The contract's fields, from its definition: a `Contract.mk` of the ghost type and six fields, under
 the theorem's host `host` if the contract takes one. -/
 def contractFields (env : Environment) (s : Shape) (host : Expr) : MetaM (Array Expr) := do
@@ -351,6 +413,105 @@ def contractFields (env : Environment) (s : Shape) (host : Expr) : MetaM (Array 
   unless v.isAppOfArity ``X86WP.Mech.Contract.mk 7 do
     throwError "{s.contract} is not a structure instance of its six fields (Contract.mk), so its fields cannot be read off"
   return v.getAppArgs[1:].toArray
+
+/-- **The assumptions**: `pre`, `args` and `acc` read the entry state only through the argument
+registers and `rsp`, and never name the specification. So none restates the result as an assumption:
+neither the result register's value nor the specification's can be assumed. -/
+def checkAssumption (env : Environment) (what : String) (field : Expr) (ghost : Name)
+    (spec? : Option Name) : MetaM (Option String) := do
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t (.const ``Kraken.X64.MachineData []) fun t => do
+    let body := expand env (field.beta #[x, t])
+    let (regs, other) := reads t body
+    if other then
+      return some s!"{what} reads the entry state other than through the argument registers and rsp"
+    for r in regs do
+      unless entryRegs.contains r do
+        return some s!"{what} reads {r} of the entry state: only the argument registers and rsp may be assumed"
+    if let some f := spec? then
+      if (body.find? (·.isConstOf f)).isSome then
+        return some s!"{what} names the specification {f}: it would assume the result"
+    return none
+
+/-- **The arguments**: `args` is one equation per field of the ghost structure, in order, between the
+field and the bits of its System V register that the field's type is passed in: the whole register
+for a 64-bit value, the low half for a 32-bit one, and the low half extended as the type is (zero- or
+sign-extended) for an 8- or 16-bit one, the narrow-args convention. Nothing more is assumed. -/
+def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option String) := do
+  let fields := getStructureFields env ghost
+  if fields.size > argRegs.length then return some "more ghost fields than argument registers"
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t (.const ``Kraken.X64.MachineData []) fun t => do
+    let cs := conjuncts (expand env (field.beta #[x, t]))
+    unless cs.length == fields.size do
+      return some s!"args has {cs.length} conjuncts for {fields.size} ghost fields: one equation per argument, nothing else"
+    for ((f, c), r) in (fields.toList.zip cs).zip argRegs do
+      let proj := ghost ++ f
+      let some (.defnInfo pd) := env.find? proj | return some s!"{proj}: not a projection"
+      let ty := (arrows pd.type).2
+      let xf := mkApp (.const proj []) x
+      let reg := regBits r t
+      let expected? : Option (Nat × MetaM Expr) :=
+        if ty.isAppOfArity ``BitVec 1 && natLit? ty.appArg! == some 64 then some (64, pure xf)
+        else match ty with
+          | .const n [] =>
+            match typeWidth? n with
+            | some 64 => if n == ``Bool then none else some (64, mkAppM (n ++ `toBitVec) #[xf])
+            | some 32 => some (32, mkAppM (n ++ `toBitVec) #[xf])
+            | some _ =>
+              if n == ``Bool then none
+              else some (32, do
+                let v ← mkAppM (n ++ `toBitVec) #[xf]
+                mkAppM (if signed n then ``BitVec.signExtend else ``BitVec.setWidth) #[mkNatLit 32, v])
+            | none => none
+          | _ => none
+      let some (w, rhs) := expected? | return some s!"args: no System V passing known for {f} : {ty}"
+      let eq ← mkEq (← low w reg) (← rhs)
+      unless ← withReducible (isDefEq c eq) do
+        return some s!"args: the equation for {f} is not `{← pp eq 0}` (its register {r}, as its type {ty} is passed)"
+    return none
+
+/-- **The result**: `res` says that the low `w` bits of `rax` are the specification applied to the
+ghost's fields in order, `w` at least the width of the result type, extended (zero or sign) above it.
+For a hand-written routine, the low bits of `rax` are a value of the ghost alone. -/
+def checkRes (env : Environment) (field : Expr) (ghost : Name) (spec? : Option Spec) :
+    MetaM (Option String) := do
+  let fields := getStructureFields env ghost
+  let md := Expr.const ``Kraken.X64.MachineData []
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t => withLocalDeclD `s md fun s => do
+    let body := expand env (field.beta #[x, t, s])
+    unless body.isAppOfArity ``Eq 3 do return some "res is not an equation"
+    let args := body.getAppArgs
+    let ty ← whnfR args[0]!
+    let some w := (if ty.isAppOfArity ``BitVec 1 then natLit? ty.appArg! else none)
+      | return some "res is not an equation of bit vectors of a numeral width"
+    unless 8 ≤ w && w ≤ 64 do return some s!"res compares {w} bits of rax"
+    let (lhs, rhs) := (args[1]!, args[2]!)
+    unless ← withReducible (isDefEq lhs (← low w (regBits ``Kraken.X64.Reg64s.rax s))) do
+      return some s!"res: the left side is not the low {w} bits of rax at the return"
+    if rhs.containsFVar s.fvarId! || rhs.containsFVar t.fvarId! then
+      return some "res: the right side reads a machine state"
+    let some sp := spec? | return none
+    if (rhs.find? (·.isConstOf sp.fn)).isNone then
+      return some s!"res does not name the specification {sp.fn}: a value written by hand in its place is not hiss's translation"
+    let app := mkAppN (.const sp.fn []) (fields.map fun f => mkApp (.const (ghost ++ f) []) x)
+    let n := sp.resultWidth
+    if w < n then return some s!"res promises {w} bits of a {n}-bit result"
+    let bits ← if sp.result == ``Bool then mkAppM ``UInt8.toBitVec #[← mkAppM ``Bool.toUInt8 #[app]]
+      else mkAppM (sp.result ++ `toBitVec) #[app]
+    let candidates ← if w == n then pure #[bits] else
+      pure #[← mkAppM ``BitVec.setWidth #[mkNatLit w, bits], ← mkAppM ``BitVec.signExtend #[mkNatLit w, bits]]
+    for c in candidates do
+      if ← withReducible (isDefEq rhs c) then return none
+    return some s!"res: the right side is not the specification {sp.fn} of the ghost's fields, in order, as {w} bits"
+
+/-- **No other way out**: `ends` is `False`. An `ends` outcome is a stop that need not return, nor
+restore the callee-saved registers, so a contract with one is a weaker claim. -/
+def checkEnds (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option String) := do
+  let md := Expr.const ``Kraken.X64.MachineData []
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t =>
+    withLocalDeclD `pc (.const ``Int64 []) fun pc => withLocalDeclD `s md fun s => do
+      unless ← withReducible (isDefEq (expand env (field.beta #[x, t, pc, s])) (.const ``False [])) do
+        return some "ends is not False: an ends outcome need not return or restore the callee-saved registers"
+      return none
 
 /-! ## Writing the file -/
 
@@ -445,7 +606,7 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
   let dir := manifest.parent.getD "."
   let hasSource ← (dir / s!"{p.stem}.goose").pathExists
   let isHand := handWritten.contains thm
-  let _spec? ← if isHand then
+  let spec? ← if isHand then
       if hasSource then
         errs := errs.push s!"on the audit's list of hand-written routines, but {dir}/{p.stem}.goose is its Goose source"
       out := out.push s!"  spec: none, a hand-written routine: no {dir}/{p.stem}.goose beside {dir}/{p.stem}.asm, so res is written by hand (on the audit's list of hand-written routines)"
@@ -463,6 +624,18 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
           s!"    def {sp.fn} : {← pp sd.type 6} :=", s!"      {← pp sd.value 6}"]
         pure (some sp)
       | .error e => errs := errs.push s!"spec: {e}"; pure none
+  -- the checks of the fields
+  let specFn := spec?.map (·.fn)
+  let checks : Array (MetaM (Option String)) := #[
+    checkAssumption env "pre" fields[0]! s.ghost specFn,
+    checkAssumption env "args" fields[1]! s.ghost specFn,
+    checkAssumption env "acc" fields[5]! s.ghost specFn,
+    checkArgs env fields[1]! s.ghost,
+    checkEnds env fields[4]! s.ghost]
+  for c in checks do
+    if let some e ← c then errs := errs.push e
+  if isHand || spec?.isSome then
+    if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
   -- the rest of GooseAsm that the statement depends on, if anything
   let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name, p.fn] ++
     (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
