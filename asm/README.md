@@ -1,7 +1,7 @@
 # goose-lean/asm
 
 Assembly proofs for goose-goose's code, on Graken (github.com/SorinS/goose-graken,
-pinned at cec3999): Kraken's x86-64 semantics with Doppio's program logic X86WP
+pinned at 97fb504): Kraken's x86-64 semantics with Doppio's program logic X86WP
 and its readers, copied with attribution into a fork of our own, and Graken's
 own reader of NASM text. And routines proved against contracts. Its own Lake
 project (Lean 4.37.1),
@@ -33,15 +33,14 @@ each tool that needs it:
    it against Goose's own code. Another assembler can take nasm's place
    through `ASM_NASM` (goose-asm, once it writes ELF).
 
-nasm encodes every line of the five files as written: Doppio's decoder (as
-Graken 97fb504 extends it with the rotates cec3999's lacks) reads each
-line's bytes, from nasm 3.02 at its default optimization and at `-O0`, back
+nasm encodes every line of the five files as written: Doppio's decoder, as
+the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its default optimization and at `-O0`, back
 as the instruction the reader gives, and nasm 2.14.02 writes the same bytes.
 A check of a binary against the proved program is Graken's next step (A5).
 
 - `text/`: the assembly the proofs are about, in NASM syntax. Each
   `MANIFEST` pins its files by SHA-256, and `allowed-instructions.tsv` is
-  Graken cec3999's list of instruction forms (its
+  Graken's list of instruction forms (its
   `tools/asmread/allowed-instructions.tsv`, SHA-256
   `fdeefa23a4098075187e1a64d06c69e4cecc89dd186006f4109abc0ad5af27d1`): a
   file may use only the forms marked `allowed`.

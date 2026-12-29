@@ -19,7 +19,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "graken"
 git = "https://github.com/SorinS/goose-graken"
-rev = "cec3999ef96c9dbd642ae37f3623121018c326d9"
+rev = "97fb50439d3ece751e6fb0af038da6dfb474ffa5"
 
 # hiss's Lean library: the Goose prelude its translations use, which the
 # specifications of goose-goose's emitted functions are written in. From the
