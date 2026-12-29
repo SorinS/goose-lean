@@ -23,11 +23,20 @@ jobs:
           sh elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
+      # What every *_meets_code theorem claims (its type, its contract, its
+      # code, its specification), written again and compared with the
+      # committed statements.txt, and the checks of each claim's shape.
+      - name: The statements are the reviewed ones (statements.txt)
+        run: |
+          ./statements.sh --check || {
+            echo "::error file=asm/statements.txt::What the theorems state differs from asm/statements.txt (the diff above), or a check of a statement failed. A change of a statement must be reviewed, and committed together with the new asm/statements.txt, which ./statements.sh writes."
+            exit 1
+          }
       - name: The theorems rest on Lean's standard axioms alone
         run: |
-          theorems="GooseAsm.Add3.add3_meets_code GooseAsm.QrStep.qr_step_meets_code
-            GooseAsm.WellKnownPort.well_known_port_meets_code GooseAsm.ClampI16.clamp_i16_meets_code
-            GooseAsm.AbsdiffU32.absdiff_u32_meets_code"
+          # Every theorem statements.txt lists: the step above keeps the list
+          # complete, so no new proof escapes this check or the re-check.
+          theorems=$(./statements.sh --list)
           { echo 'import GooseAsm'; for t in $theorems; do echo "#print axioms $t"; done; } > Axioms.lean
           lake env lean Axioms.lean | tee axioms.txt
           # propext, Classical.choice and Quot.sound at most: no sorryAx, no

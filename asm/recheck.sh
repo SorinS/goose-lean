@@ -25,9 +25,9 @@ fi
 if [ $# -gt 0 ]; then case $1 in /*) out=$1 ;; *) out=$PWD/$1 ;; esac; fi
 cd "$(dirname "$0")"
 out=${out:-.lake/recheck.ndjson}
-theorems="GooseAsm.Add3.add3_meets_code GooseAsm.QrStep.qr_step_meets_code
-    GooseAsm.WellKnownPort.well_known_port_meets_code GooseAsm.ClampI16.clamp_i16_meets_code
-    GooseAsm.AbsdiffU32.absdiff_u32_meets_code"
+# Every theorem statements.txt lists, every *_meets_code of GooseAsm (CI's
+# ./statements.sh --check keeps the list complete); read without Lean.
+theorems=$(./statements.sh --list)
 if [ $mode = all ]; then
     bin=$(lake env lean --print-prefix)/bin
     lake env "$bin/leanexport" GooseAsm -- $theorems > "$out"
