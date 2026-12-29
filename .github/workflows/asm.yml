@@ -1,5 +1,6 @@
-# asm/: the assembly proofs (Graken: Kraken and X86WP; GooseAsm) and the
-# proved files linked into a Goose program.
+# asm/: the assembly proofs (Graken: Kraken, X86WP and the NASM reader;
+# GooseAsm) and the proved NASM files, assembled by nasm, linked into a Goose
+# program.
 name: asm
 
 on:
@@ -29,7 +30,7 @@ jobs:
           # propext, Classical.choice and Quot.sound at most: no sorryAx, no
           # Lean.ofReduceBool (native_decide, bv_decide), nothing else.
           test "$(grep -c -E 'depends on axioms: \[((propext|Classical\.choice|Quot\.sound)(, )?)+\]$|does not depend on any axioms' axioms.txt)" = 2
-      - name: Re-checked by con-leche and con-ron, independently of Lean's kernel
+      - name: Re-checked by con-leche, con-ron and Doppio, independently of Lean's kernel
         run: ./recheck.sh
 
   link:
@@ -47,5 +48,14 @@ jobs:
           grep " goose-v2026.6-linux-x64.tar.gz$" SHA256SUMS | shasum -a 256 -c -
           tar -xzf goose-v2026.6-linux-x64.tar.gz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/goose-v2026.6-linux-x64" >> "$GITHUB_PATH"
-      - name: The proved add3.s and qr_step.s against Goose's own code
-        run: goose build -o t main.goose && ./t
+      - name: Install nasm
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q nasm
+          nasm -v
+      - name: The proved add3.asm and qr_step.asm, assembled by nasm, against Goose's own code
+        run: |
+          goose build -o t main.goose && ./t
+          # The objects carry .note.GNU-stack (proved/CMakeLists.txt): the
+          # stack stays not executable.
+          test "$(readelf -lW t | awk '/GNU_STACK/ { print $7 }')" = RW
