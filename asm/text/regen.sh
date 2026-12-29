@@ -7,10 +7,23 @@
 # changed .asm changes MANIFEST's SHA-256, which the proof's asm_text_nasm
 # line pins, so the proof is then checked again by lake build.
 #
-# The files are what the eligibility rule ships. A source with the line
-# `// regen.sh: --all` takes what --all adds besides (a function the rule
-# keeps in C), and every file the rule ships must come out the same with
-# --all.
+# The files are each function as goose-goose takes it on its own
+# (--leaves): its eligibility rules without B2.4's callers rule, which keeps
+# in C a function that a caller staying in C would inline. Every source's
+# main stays in C (it prints) and calls its functions, so under that rule a
+# source ships no file at all; --leaves is how goose-goose's make bench
+# times each function, as if its callers had moved too. A source with the
+# line `// regen.sh: --all` takes what --all adds besides (a function the
+# rules keep in C, a loop say), and every file --leaves writes must come out
+# the same with --all.
+#
+# Each file is written with --lines: before each run of instructions from
+# one line N of the Goose source, `%line N+0 asm/text/<name>/<name>.goose`,
+# the source named from the repository's root (--line-prefix), so that an
+# assembler's line tables (goose-asm -g) point into it and no local path is
+# written. Graken's reader takes the line as an empty one (since 572d501),
+# and nasm and goose-asm assemble the same bytes with it as without; every
+# %line must name the file's own source so.
 #
 #   text/regen.sh GOOSE_GOOSE path/to/hiss
 #
@@ -22,11 +35,8 @@
 #   path/to/goose-goose.git       that checkout's working tree, as it is
 #
 # or a stage-1 compiler already built (an executable file).
-# text/qr_step comes from goose-goose 3a33676, text/clamp_i16,
-# text/well_known_port and text/absdiff_u32 from goose-goose d19ab72 (B2.1,
-# control flow), and text/grid_cell from goose-goose dce818b (B2.2, calls and
-# division: grid_cell.asm as the rule ships it, grid_cell_at.asm with --all),
-# each of which emits the earlier files unchanged; all of them from hiss
+# Every text/<name>/ comes from goose-goose 3d553ef (B2.4, call trees: the
+# docs-intrinsics branch, now its main), and every translation from hiss
 # 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
@@ -51,22 +61,31 @@ case $src in
     fi ;;
 esac
 cd "$(dirname "$0")/.."
+lines="--lines --line-prefix=text/=asm/text/"
 for src in text/*/*.goose; do
     dir=$(dirname "$src"); name=$(basename "$src" .goose)
     rm -rf "$tmp/s" "$tmp/a" && mkdir "$tmp/s" "$tmp/a"
-    "$gg" -o "$tmp/out.c" -s "$tmp/s" "$src"
+    "$gg" -o "$tmp/out.c" -s "$tmp/s" --leaves $lines "$src"
     out=$tmp/s
     if grep -q '^// regen.sh: --all' "$src"; then
-        "$gg" -o "$tmp/out.c" -s "$tmp/a" --all "$src"
+        "$gg" -o "$tmp/out.c" -s "$tmp/a" --all $lines "$src"
         for f in "$tmp"/s/*.asm; do
             [ -e "$f" ] || continue
             cmp -s "$f" "$tmp/a/$(basename "$f")" ||
-                { echo "$src: $(basename "$f"), which the rule ships, comes out otherwise with --all" >&2; exit 1; }
+                { echo "$src: $(basename "$f"), which --leaves writes, comes out otherwise with --all" >&2; exit 1; }
         done
         out=$tmp/a
     fi
     n=$(ls "$out" | grep -c '\.asm$' || true)
     [ "$n" -ge 1 ] || { echo "$src: goose-goose emitted no assembly file" >&2; exit 1; }
+    named=$(echo "asm/$src" | sed 's/[].[*^$\\]/\\&/g')
+    for f in "$out"/*.asm; do
+        grep -q '^%line ' "$f" || { echo "$src: $(basename "$f"): no %line line" >&2; exit 1; }
+        if grep '^%line ' "$f" | grep -v -x "%line [0-9][0-9]*+0 $named" > "$tmp/bad"; then
+            echo "$src: $(basename "$f"): a %line that does not name asm/$src:" >&2
+            cat "$tmp/bad" >&2; exit 1
+        fi
+    done
     rm -f "$dir"/*.asm
     for f in "$out"/*.asm; do
         fn=$(sed -n '1s/^; goose-goose: \([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' "$f")
