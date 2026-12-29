@@ -544,9 +544,10 @@ def checkEnds (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option 
 
 /-! ## Writing the file -/
 
-/-- A definition, structure or class, printed in full. -/
-def printConst (env : Environment) (n : Name) : MetaM (Array String) := do
+/-- A definition, structure or class, printed in full, indented by `ind` spaces. -/
+def printConst (env : Environment) (n : Name) (ind : Nat := 0) : MetaM (Array String) := do
   let some ci := env.find? n | throwError "{n}: unknown"
+  let pre := "".pushn ' ' ind
   if isStructure env n then
     let kind := if isClass env n then "class" else "structure"
     let some (.inductInfo ii) := env.find? n | throwError "{n}: not an inductive"
@@ -555,25 +556,25 @@ def printConst (env : Environment) (n : Name) : MetaM (Array String) := do
       let mut binders := ""
       for p in ps do
         let d ← p.fvarId!.getDecl
-        binders := binders ++ s!" ({d.userName} : {← pp d.type 4})"
-      let mut out := #[s!"{kind} {n}{binders} : {← pp sort 4}"]
+        binders := binders ++ s!" ({d.userName} : {← pp d.type (ind + 4)})"
+      let mut out := #[s!"{pre}{kind} {n}{binders} : {← pp sort (ind + 4)}"]
       for f in getStructureFields env n do
         -- the projection: a theorem for a field that is a proof
         let some pd := env.find? (n ++ f) | throwError "{n ++ f}: not a projection"
         let ty ← instantiateForall pd.type ps
-        let ty ← forallBoundedTelescope ty (some 1) fun _ b => pp b 6
+        let ty ← forallBoundedTelescope ty (some 1) fun _ b => pp b (ind + 6)
         let mut dflt := ""
         if let some dn := getDefaultFnForField? env n f then
           if let some v := (env.find? dn).bind (·.value?) then
             let v := v.beta ps
             -- Lean wraps a field's default in `id`
             let v := if v.isAppOfArity ``id 2 then v.appArg! else v
-            dflt := s!" :=\n      {← pp v 6}"
-        out := out.push s!"  {f} : {ty}{dflt}"
+            dflt := s!" :=\n{pre}      {← pp v (ind + 6)}"
+        out := out.push s!"{pre}  {f} : {ty}{dflt}"
       return out
   match ci with
-  | .defnInfo d => return #[s!"def {n} : {← pp d.type 4} :=", s!"  {← pp d.value 2}"]
-  | _ => return #[s!"{n} : {← pp ci.type 4}"]
+  | .defnInfo d => return #[s!"{pre}def {n} : {← pp d.type (ind + 4)} :=", s!"{pre}  {← pp d.value (ind + 2)}"]
+  | _ => return #[s!"{pre}{n} : {← pp ci.type (ind + 4)}"]
 
 def depLines : IO (Array String) := do
   let tc := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
@@ -588,6 +589,32 @@ def depLines : IO (Array String) := do
     let sub := match p.getObjValAs? String "subDir" with | .ok d => s!" ({d})" | .error _ => ""
     ls := ls.push s!"{name}: {url} @ {rev}{sub}"
   return out ++ ls.qsort (· < ·)
+
+/-- The definitions of GooseAsm that the type of `thm` depends on, other than `known` (and hiss's
+translations, pinned by their SHA-256), printed in full: a helper of a contract, or a predicate
+that stands where `Contract.Meets` should, is in the file with its body. The constants of `stop`
+(the code, printed as its program) are not followed. -/
+def alsoOfGooseAsm (env : Environment) (thm : Name) (known stop : List Name) : MetaM (Array String) := do
+  let some ci := env.find? thm | return #[]
+  let mut seen : NameSet := {}
+  let mut todo := ci.type.getUsedConstants.toList
+  let mut extra := #[]
+  while true do
+    let some n := todo.head? | break
+    todo := todo.tail
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some m := moduleOf env n | continue
+    unless (`GooseAsm).isPrefixOf m && !((`GooseAsm.Spec).isPrefixOf m) do continue
+    unless known.contains n do extra := extra.push n
+    if stop.contains n then continue
+    if let some c := env.find? n then
+      todo := todo ++ c.type.getUsedConstants.toList ++ ((c.value?.map (·.getUsedConstants.toList)).getD [])
+  if extra.isEmpty then return #[]
+  let mut out := #["  also of GooseAsm:"]
+  for n in extra.qsort (·.toString < ·.toString) do
+    out := out ++ (← printConst env n 4)
+  return out
 
 /-- Everything about one theorem: its lines in the file, and what failed. A part that cannot be
 read is left out, with its error, and the others are still written. -/
@@ -604,7 +631,7 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
     unless standardAxioms.contains a do errs := errs.push s!"rests on the axiom {a}, not one of Lean's standard ones"
   let (s, shapeErrs) ← match ← checkShape env thm ci with
     | .ok r => pure r
-    | .error e => return (out, errs.push s!"shape: {e}")
+    | .error e => return (out ++ (← alsoOfGooseAsm env thm [thm] []), errs.push s!"shape: {e}")
   errs := errs ++ shapeErrs.map (s!"shape: {·}")
   -- the code, and the MANIFEST it was read from
   let mut prog? : Option Prog := none
@@ -675,27 +702,10 @@ def auditTheorem (thm : Name) : MetaM (Array String × Array String) :=
     if isHand || spec?.isSome then
       if let some e ← checkRes env fields[3]! s.ghost spec? then errs := errs.push e
   -- the rest of GooseAsm that the statement depends on, if anything
+  let code := (prog?.map (·.fn)).toList
   let known : List Name := [thm, s.code, s.contract, s.ghost, (getStructureCtor env s.ghost).name] ++
-    (prog?.map (·.fn)).toList ++ (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
-  let mut seen : NameSet := {}
-  let mut todo := ci.type.getUsedConstants.toList
-  let mut extra := #[]
-  while true do
-    let some n := todo.head? | break
-    todo := todo.tail
-    if seen.contains n then continue
-    seen := seen.insert n
-    let some m := moduleOf env n | continue
-    unless (`GooseAsm).isPrefixOf m && !((`GooseAsm.Spec).isPrefixOf m) do continue
-    -- the code is printed above, as its program
-    if prog?.any (·.fn == n) then continue
-    unless known.contains n do extra := extra.push n
-    if let some c := env.find? n then
-      todo := todo ++ c.type.getUsedConstants.toList ++ ((c.value?.map (·.getUsedConstants.toList)).getD [])
-  unless extra.isEmpty do
-    out := out.push "  also of GooseAsm:"
-    for n in extra.qsort (·.toString < ·.toString) do
-      for l in ← printConst env n do out := out.push s!"    {l}"
+    code ++ (getStructureFields env s.ghost).toList.map (s.ghost ++ ·)
+  out := out ++ (← alsoOfGooseAsm env thm known code)
   return (out, errs)
 
 def main : MetaM Unit := do
