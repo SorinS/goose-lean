@@ -37,7 +37,8 @@ globs = ["GooseAsm.*"]
 needs = ["asmText"]
 leanOptions = { weak.Elab.async = false }
 
-# The assembly the proofs read with asm_text, so that editing it rebuilds them.
+# The assembly the proofs read with asm_text_nasm, so that editing it rebuilds
+# them.
 [[input_dir]]
 name = "asmText"
 path = "text"

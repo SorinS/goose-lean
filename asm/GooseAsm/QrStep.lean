@@ -1,6 +1,7 @@
 import X86WP.Loop.Tactic
 import Kraken.X64.Parser
 import AsmRead
+import Graken.Nasm.AsmText
 import GooseAsm.Spec.QrStep
 
 /-!
@@ -10,12 +11,15 @@ import GooseAsm.Spec.QrStep
 (RFC 8439 §2.1: `a += b; d ^= a; d <<<= 16`) as a Goose function on `u32`.
 Two tools read that same file:
 
-- goose-goose's assembly backend compiled it to `text/qr_step/qr_step.s`
-  (`-o out.c -s dir`, which named the file `gg_function_1.s`);
+- goose-goose's assembly backend compiled it to `text/qr_step/qr_step.asm`,
+  NASM text (`-o out.c -s dir`, which named the file `gg_function_1.asm`);
 - hiss translated it to `GooseAsm/Spec/QrStep.lean`, the specification.
 
 `qr_step_meets_code` proves the emitted code meets the SysV contract whose
-result is hiss's `qr_step`. The proof follows `Add3.lean`.
+result is hiss's `qr_step`. The proof follows `Add3.lean`. Code emitted
+afresh for the same source changes the MANIFEST hash in the `asm_text_nasm`
+line and, if it computes the result another way (a `rol`, a `lea`), the
+rewrites of the result step in `r_entry`.
 -/
 
 open Kraken.X64
@@ -25,11 +29,12 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.QrStep
 
 -- The code: the file that text/qr_step/MANIFEST lists, exactly as goose-goose
--- emitted it, read through Kraken's parser when this module is built, pinned
+-- emitted it, read when this module is built by Graken's NASM reader and, on
+-- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text text from "../text/qr_step/MANIFEST" sha256 "7728e338c1b66e1168b8516c33d5f6faf6d7932fc78f7f4af583d0cd2feac556" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "7d1e113ccc58c34034a5059142635f5b1b47ff45c25b38cc7d6e91608352e02b" allowed "../text/allowed-instructions.tsv"
 
-/-- The code the proof steps through: the emitted file, as AsmRead declared it. -/
+/-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.qr_step
 
 /-- The ghost values of a call: the three `u32` arguments. -/
@@ -91,9 +96,11 @@ theorem qr_step_toBitVec (a b d : UInt32) :
       (d.toBitVec ^^^ (a.toBitVec + b.toBitVec)) <<< 16 ||| (d.toBitVec ^^^ (a.toBitVec + b.toBitVec)) >>> 16 := by
   simp [Spec.QrStep.qr_step]
 
-/-- The run from the entry: X86WP steps through the ten instructions. The
-leading `movl`s zero-extend the arguments, so `rax` ends up a function of their
-low 32 bits alone. -/
+/-- The run from the entry: X86WP steps through the seven instructions. Each
+is a 32-bit operation, which reads only the low halves of its registers and
+writes its result zero-extended, so `rax` ends up a function of the arguments'
+low 32 bits alone: the bits the contract assumes, and the only ones SysV
+specifies. -/
 theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : Int64)
     (t : MachineData) :
     (cuts x R ra t).Region (qrC.Outcome 0 x R ra t) .entry := by
@@ -102,7 +109,11 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
   xrun hk
   xend
   refine qr_ret (by show s.regs.rsp.toBitVec + 8#64 = _; rw [hsp]) hdf hsaved hkept ?_ ?_
-  · rw [qr_step_toBitVec, ← ha, ← hb, ← hd, BitVec.add_comm (BitVec.setWidth 32 s.regs.rdi.toBitVec)]
+  · -- `rax` is hiss's `qr_step` of the low halves, as bit-vector operations, up
+    -- to the order of the operands of `+`, `^^^` and `|||`, whichever order
+    -- the code computes them in.
+    rw [qr_step_toBitVec, ← ha, ← hb, ← hd]
+    simp only [BitVec.add_comm, BitVec.xor_comm, BitVec.or_comm]
   · rw [hsp, qrC_pre] at hm; xsep hm
 
 /-- **The emitted `qr_step` meets its contract** on every host that holds its
