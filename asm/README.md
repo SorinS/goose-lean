@@ -1,7 +1,7 @@
 # goose-lean/asm
 
 Assembly proofs for goose-goose's code, on Graken (github.com/SorinS/goose-graken,
-pinned at 138a55b): Kraken's x86-64 semantics with Doppio's program logic X86WP
+pinned at 741adb5): Kraken's x86-64 semantics with Doppio's program logic X86WP
 and its readers, copied with attribution into a fork of our own, Graken's
 own reader of NASM text, which takes goose-goose's `%line` lines since 572d501,
 and its byte check of linked programs (A5) since 138a55b. And routines proved
@@ -956,7 +956,7 @@ places (`debug.skipKernelTC` tells the two apart):
   measure 0), so that `ret` runs on the cut's own state, and the trip's
   last fall-through is an `xcut .done`.
 
-**No lemma was added to Graken or X86WP.** The pinned Graken (138a55b)
+**No lemma was added to Graken or X86WP.** The pinned Graken (741adb5)
 reads the load and decodes its bytes (`44 0f b6 0c 17`); the new lemmas
 are GooseAsm's: `Slice.lean`, and the module's own specification, step,
 read and condition lemmas.
