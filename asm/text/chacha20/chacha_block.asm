@@ -1,0 +1,256 @@
+; goose-goose: chacha_block(&64, &64) -> void, line 32, specialization 1
+section .text
+global gg_chacha_block_1
+gg_chacha_block_1:
+%line 32+0 asm/text/chacha20/chacha20.goose
+	push	rbx
+	push	r12
+	push	r13
+	push	r14
+	push	r15
+	push	rbp
+	sub	rsp, 56
+	mov	[rsp+24], rdi
+	mov	[rsp+32], rsi
+%line 33+0 asm/text/chacha20/chacha20.goose
+	mov	edx, [rdi]
+	mov	esi, [rdi+4]
+	mov	r8d, [rdi+8]
+	mov	r9d, [rdi+12]
+	mov	r10d, [rdi+16]
+	mov	r11d, [rdi+20]
+	mov	ecx, [rdi+24]
+	mov	eax, [rdi+28]
+	mov	r14d, [rdi+32]
+	mov	r15d, [rdi+36]
+	mov	ebp, [rdi+40]
+	mov	ebx, [rdi+44]
+%line 34+0 asm/text/chacha20/chacha20.goose
+	mov	[rsp+8], ebx
+%line 33+0 asm/text/chacha20/chacha20.goose
+	mov	ebx, [rdi+48]
+	mov	r12d, [rdi+52]
+	mov	r13d, [rdi+56]
+	mov	edi, [rdi+60]
+%line 34+0 asm/text/chacha20/chacha20.goose
+	mov	qword [rsp+16], 10
+.L1:
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	edx, r10d
+	xor	ebx, edx
+	rol	ebx, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r14d, ebx
+	xor	r10d, r14d
+	rol	r10d, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	edx, r10d
+	xor	ebx, edx
+	rol	ebx, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r14d, ebx
+	xor	r10d, r14d
+	rol	r10d, 7
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	esi, r11d
+	xor	r12d, esi
+	rol	r12d, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r15d, r12d
+	xor	r11d, r15d
+	rol	r11d, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	esi, r11d
+	xor	r12d, esi
+	rol	r12d, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r15d, r12d
+	xor	r11d, r15d
+	rol	r11d, 7
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	r8d, ecx
+	xor	r13d, r8d
+	rol	r13d, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	ebp, r13d
+	xor	ecx, ebp
+	rol	ecx, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	r8d, ecx
+%line 36+0 asm/text/chacha20/chacha20.goose
+	mov	[rsp+40], r8d
+%line 18+0 asm/text/chacha20/chacha20.goose
+	xor	r13d, r8d
+	rol	r13d, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	ebp, r13d
+	xor	ecx, ebp
+	rol	ecx, 7
+%line 36+0 asm/text/chacha20/chacha20.goose
+	mov	r8d, [rsp+8]
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	r9d, eax
+	xor	edi, r9d
+	rol	edi, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r8d, edi
+	xor	eax, r8d
+	rol	eax, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	r9d, eax
+	xor	edi, r9d
+	rol	edi, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r8d, edi
+	xor	eax, r8d
+	rol	eax, 7
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	edx, r11d
+	xor	edi, edx
+	rol	edi, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	ebp, edi
+	xor	r11d, ebp
+	rol	r11d, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	edx, r11d
+	xor	edi, edx
+	rol	edi, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	ebp, edi
+	xor	r11d, ebp
+	rol	r11d, 7
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	esi, ecx
+	xor	ebx, esi
+	rol	ebx, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r8d, ebx
+	xor	ecx, r8d
+	rol	ecx, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	esi, ecx
+	xor	ebx, esi
+	rol	ebx, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r8d, ebx
+	xor	ecx, r8d
+	rol	ecx, 7
+%line 37+0 asm/text/chacha20/chacha20.goose
+	mov	[rsp+8], r8d
+	mov	r8d, [rsp+40]
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	r8d, eax
+	xor	r12d, r8d
+	rol	r12d, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r14d, r12d
+	xor	eax, r14d
+	rol	eax, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	r8d, eax
+	xor	r12d, r8d
+	rol	r12d, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r14d, r12d
+	xor	eax, r14d
+	rol	eax, 7
+%line 16+0 asm/text/chacha20/chacha20.goose
+	add	r9d, r10d
+	xor	r13d, r9d
+	rol	r13d, 16
+%line 17+0 asm/text/chacha20/chacha20.goose
+	add	r15d, r13d
+	xor	r10d, r15d
+	rol	r10d, 12
+%line 18+0 asm/text/chacha20/chacha20.goose
+	add	r9d, r10d
+	xor	r13d, r9d
+	rol	r13d, 8
+%line 19+0 asm/text/chacha20/chacha20.goose
+	add	r15d, r13d
+	xor	r10d, r15d
+	rol	r10d, 7
+%line 34+0 asm/text/chacha20/chacha20.goose
+	dec	qword [rsp+16]
+	jne	.L1
+	mov	[rsp+48], edi
+	mov	rdi, [rsp+24]
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	edx, [rdi]
+	mov	rdi, [rsp+32]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi], edx
+	mov	rdx, [rsp+24]
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	esi, [rdx+4]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+4], esi
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r8d, [rdx+8]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+8], r8d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r9d, [rdx+12]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+12], r9d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r10d, [rdx+16]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+16], r10d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r11d, [rdx+20]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+20], r11d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	ecx, [rdx+24]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+24], ecx
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	eax, [rdx+28]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+28], eax
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r14d, [rdx+32]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+32], r14d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r15d, [rdx+36]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+36], r15d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	ebp, [rdx+40]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+40], ebp
+	mov	esi, [rsp+8]
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	esi, [rdx+44]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+44], esi
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	ebx, [rdx+48]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+48], ebx
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r12d, [rdx+52]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+52], r12d
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	r13d, [rdx+56]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+56], r13d
+	mov	esi, [rsp+48]
+%line 20+0 asm/text/chacha20/chacha20.goose
+	add	esi, [rdx+60]
+%line 40+0 asm/text/chacha20/chacha20.goose
+	mov	[rdi+60], esi
+.Lret:
+%line 32+0 asm/text/chacha20/chacha20.goose
+	add	rsp, 56
+	pop	rbp
+	pop	r15
+	pop	r14
+	pop	r13
+	pop	r12
+	pop	rbx
+	ret

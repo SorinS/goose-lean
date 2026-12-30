@@ -8,7 +8,7 @@ toolchain: leanprover/lean4:v4.37.1
 graken: https://github.com/SorinS/goose-graken @ 138a55b11939993ca2674a9aa63c8a07c90c6272
 hiss: https://github.com/SorinS/hiss @ ce5a3c7b2698b1a4982603d67143a0e046cebf69 (lean)
 
-theorems: 10
+theorems: 11
   GooseAsm.AbsdiffU32.absdiff_u32_meets_code
   GooseAsm.Add3.add3_meets_code
   GooseAsm.ClampI16.clamp_i16_meets_code
@@ -17,6 +17,7 @@ theorems: 10
   GooseAsm.GridCellAt.grid_cell_at_meets_code
   GooseAsm.HashRounds.hash_rounds_meets_code
   GooseAsm.QrStep.qr_step_meets_code
+  GooseAsm.QuarterRound.quarter_round_meets_code
   GooseAsm.WellKnownPort.well_known_port_meets_code
   GooseAsm.XorInto.xor_into_meets_code
 
@@ -718,6 +719,135 @@ def Hiss.Res : Type → Type :=
           (have s := a + b;
           have t := d ^^^ s;
           Pure.pure (Hiss.shl t 16 ||| Hiss.shr t 16))
+
+== theorem GooseAsm.QuarterRound.quarter_round_meets_code
+
+  module: GooseAsm.QuarterRound (GooseAsm/QuarterRound.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.QuarterRound.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.QuarterRound.qrC 16
+          (Kraken.Labels.label! "gg_quarter_round_2")
+  code: GooseAsm.QuarterRound.code := GooseAsm.QuarterRound.text.fn.quarter_round, read by asm_text_nasm_open from text/chacha20/MANIFEST, sha256 aabbb22e8d8e72742ba9140b550dc0ecd6c6d60f978b5f9ef98188e7bcf99519
+    b98f5ed3bb22c6ffdf39db7e177b6f6e4347f8d1d84ef247b6c3c3c3ee0ec095  add32.asm
+    dfee934caaa2757dcf94d048bc55c146fe9b3bed0b1a380592265ee2181781f2  chacha_block.asm
+    ac744d32c7622341fc6f3618d733d30c867016add9b776ca41b99c1887f6d588  qr_b12.asm
+    a32f73e0f54559df825d24357c031361482cee0d4d6a4c094c45c1607348395c  qr_b7.asm
+    657d700f91e089c20b9e42e12994f09dc2db5ad74ac92fe379cd2f604774a857  qr_d8.asm
+    198012c66d04bcd22aff44a7f0ab2eebb7deb137b40f8140aa3b438219ae4d7b  qr_step.asm
+    91729a8b09efef1805fff994212659554d677a8afb4ae4d26233522053be47d6  quarter_round.asm
+    called outside the files: gg_asm_index_out_of_bounds
+    ⸨prog|
+      gg_quarter_round_2:
+      cmpq $16, %rsi
+      jae gg_quarter_round_2.Lbounds
+      cmpq $16, %rdx
+      jae gg_quarter_round_2.Lbounds
+      cmpq $16, %rcx
+      jae gg_quarter_round_2.Lbounds
+      cmpq $16, %r8
+      jae gg_quarter_round_2.Lbounds
+      movl (%rdi, %rsi, 4), %r9d
+      movl (%rdi, %rdx, 4), %r10d
+      movl (%rdi, %rcx, 4), %r11d
+      movl (%rdi, %r8, 4), %eax
+      addl %r10d, %r9d
+      xorl %r9d, %eax
+      roll $16, %eax
+      addl %eax, %r11d
+      xorl %r11d, %r10d
+      roll $12, %r10d
+      addl %r10d, %r9d
+      xorl %r9d, %eax
+      roll $8, %eax
+      addl %eax, %r11d
+      xorl %r11d, %r10d
+      roll $7, %r10d
+      movl %r9d, (%rdi, %rsi, 4)
+      movl %r10d, (%rdi, %rdx, 4)
+      movl %r11d, (%rdi, %rcx, 4)
+      movl %eax, (%rdi, %r8, 4)
+      ret
+      nop
+      gg_quarter_round_2.Lbounds:
+      subq $8, %rsp
+      call gg_asm_index_out_of_bounds⸩
+  entry: label gg_quarter_round_2, stack reservation 16
+  contract: GooseAsm.QuarterRound.qrC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.QuarterRound.Args
+    ghost: structure GooseAsm.QuarterRound.Args
+      x : Array UInt32
+      ia : Int64
+      ib : Int64
+      ic : Int64
+      id' : Int64
+    pre :=
+      fun (x : GooseAsm.QuarterRound.Args) (t : Kraken.X64.MachineData) =>
+        t.regs.rdi.toBitVec ↦ₛ GooseAsm.Words.bytes x.x
+    args :=
+      fun (x : GooseAsm.QuarterRound.Args) (t : Kraken.X64.MachineData) =>
+        Array.size x.x = 16 ∧
+          t.regs.rsi.toBitVec = Int64.toBitVec x.ia ∧
+            t.regs.rdx.toBitVec = Int64.toBitVec x.ib ∧
+              t.regs.rcx.toBitVec = Int64.toBitVec x.ic ∧ t.regs.r8.toBitVec = Int64.toBitVec x.id'
+    post :=
+      fun (x : GooseAsm.QuarterRound.Args) (t x_1 : Kraken.X64.MachineData) =>
+        ∃∗ v : Array UInt32,
+          ⌜GooseAsm.Spec.Chacha20.quarter_round x.x x.ia x.ib x.ic x.id' = Except.ok v⌝ ∗
+            t.regs.rdi.toBitVec ↦ₛ GooseAsm.Words.bytes v
+    res :=
+      fun (x : GooseAsm.QuarterRound.Args) (x_1 x_2 : Kraken.X64.MachineData) =>
+        ∃ (v : Array UInt32),
+          GooseAsm.Spec.Chacha20.quarter_round x.x x.ia x.ib x.ic x.id' = Except.ok v
+    ends :=
+      fun (x : GooseAsm.QuarterRound.Args) (x_1 : Kraken.X64.MachineData) (pc : Int64)
+          (s : Kraken.X64.MachineData) =>
+        GooseAsm.Spec.Chacha20.quarter_round x.x x.ia x.ib x.ic x.id' =
+            Except.error Hiss.Abort.outOfBounds ∧
+          pc = Kraken.Labels.label! "gg_asm_index_out_of_bounds" ∧
+            Kraken.X64.Stack.EntryAligned s ∧ s.df = Bool.false
+    acc :=
+      fun (x : GooseAsm.QuarterRound.Args) (t : Kraken.X64.MachineData) =>
+        X86WP.WrOK t.regs.rdi.toBitVec 64
+  spec: GooseAsm.Spec.Chacha20.quarter_round, from GooseAsm.Spec.Chacha20 (GooseAsm/Spec/Chacha20.lean), sha256 036b0dc443a5b076a1febea8163b69290d4e6657a2ce26d488f4e247d54e3e4f
+    -- Generated by hiss 0.7.0+dev from text/chacha20/chacha20.goose. Do not edit.
+    source: text/chacha20/chacha20.goose, sha256 022cf00f4c9f586f2a262c4252c3933f9c11461bf104ff8fe6fcb35cb16083c3
+    declared at line 22: fn quarter_round(x: u32[16]&, ia: i64, ib: i64, ic: i64, id: i64) {
+    def GooseAsm.Spec.Chacha20.quarter_round : Array UInt32 → Int64 → Int64 → Int64 → Int64 → Hiss.Res (Array UInt32) :=
+      fun (x : Array UInt32) (ia ib ic id' : Int64) =>
+        have x := x;
+        do
+        let __do_lift ← Hiss.get x ia
+        have a : UInt32 := __do_lift
+        let __do_lift ← Hiss.get x ib
+        have b : UInt32 := __do_lift
+        let __do_lift ← Hiss.get x ic
+        have c : UInt32 := __do_lift
+        let __do_lift ← Hiss.get x id'
+        have d : UInt32 := __do_lift
+        have d1 : UInt32 := GooseAsm.Spec.Chacha20.qr_step a b d
+        have a1 : UInt32 := GooseAsm.Spec.Chacha20.add32 a b
+        have b1 : UInt32 := GooseAsm.Spec.Chacha20.qr_b12 b c d1
+        have c1 : UInt32 := GooseAsm.Spec.Chacha20.add32 c d1
+        have d2 : UInt32 := GooseAsm.Spec.Chacha20.qr_d8 a1 b1 d1
+        have a2 : UInt32 := GooseAsm.Spec.Chacha20.add32 a1 b1
+        have b2 : UInt32 := GooseAsm.Spec.Chacha20.qr_b7 b1 c1 d2
+        have c2 : UInt32 := GooseAsm.Spec.Chacha20.add32 c1 d2
+        let __do_lift ← Hiss.set x ia a2
+        have x : Array UInt32 := __do_lift
+        let __do_lift ← Hiss.set x ib b2
+        have x : Array UInt32 := __do_lift
+        let __do_lift ← Hiss.set x ic c2
+        have x : Array UInt32 := __do_lift
+        let __do_lift ← Hiss.set x id' d2
+        have x : Array UInt32 := __do_lift
+        Pure.pure x
+  also of GooseAsm:
+    def GooseAsm.Words.bytes : Array UInt32 → List (BitVec 8) :=
+      fun (a : Array UInt32) => List.flatMap GooseAsm.Words.word a.toList
+    def GooseAsm.Words.word : UInt32 → List (BitVec 8) :=
+      fun (w : UInt32) =>
+        [BitVec.extractLsb' 0 8 w.toBitVec, BitVec.extractLsb' 8 8 w.toBitVec,
+          BitVec.extractLsb' 16 8 w.toBitVec, BitVec.extractLsb' 24 8 w.toBitVec]
 
 == theorem GooseAsm.WellKnownPort.well_known_port_meets_code
 

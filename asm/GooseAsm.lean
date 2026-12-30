@@ -12,3 +12,4 @@ import GooseAsm.Slice
 import GooseAsm.Fnv1a
 import GooseAsm.XorInto
 import GooseAsm.Words
+import GooseAsm.QuarterRound
