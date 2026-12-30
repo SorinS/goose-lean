@@ -46,7 +46,7 @@ each tool that needs it:
    function's symbol, so that neither the assembler nor the linker is
    trusted.
 
-nasm encodes every line of the eight files as written: Doppio's decoder, as
+nasm encodes every line of the nine files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
 default optimization and at `-O0`, back as the instruction the reader gives,
 and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
@@ -197,6 +197,31 @@ requires the call to land on the panic routine's symbol.
   and the entry's `rsp`, callee-saved registers and direction flag are
   kept; the measure is `n - i`. The section below takes it as the template
   for later loop proofs.
+- `GooseAsm/Fnv1a.lean`: the first loop over memory. The source,
+  `text/fnv1a/fnv1a.goose`, hashes a `const u8[:]` with FNV-1a, `for b in
+  data { h = (h ^ b) * 0x100000001b3; }` from the offset basis (`// regen.sh:
+  --all`, as `hash_rounds`). goose-goose passes the slice as goose's C passes
+  a `gg_slice { void *data; int64_t len; }`, the pointer in `rdi` and the
+  length in `rsi`, and counts an index up in `rdx`, both tests signed as the
+  `int64_t` is: `mov rax, <basis>`, `xor edx, edx`, `test rsi, rsi`, `jle
+  .L3`; at `.L1` `mov r8, <prime>`, `movzx r9d, byte [rdi+rdx]`, `xor rax,
+  r9`, `imul rax, r8`, `add rdx, 1`, `cmp rdx, rsi`, `jl .L1`; at `.L3`
+  `ret`. hiss translates the slice to its elements, an `Array UInt8`, and the
+  loop to a `for b in data` over that array in `Id.run do`, which Lean's
+  `Array.forIn_pure_yield_eq_foldl` makes a fold (`fnv1a_eq`).
+  `fnv1a_meets_code`: hiss's `fnv1a` of the slice's elements is in `rax`.
+  Its contract is the first to read memory (the shape the audit now knows,
+  below): `args` reads the length register as goose's `int64_t`, `toInt =
+  data.size`; `pre` is the elements as read-only bytes at `rdi`, `rdi ↦ᵣ
+  Slice.bytes data`; `acc` makes them readable, `RdOK rdi data.size`; `post`
+  gives the same bytes back; the reservation is 0. Nothing is written: a
+  read-only cell has no store rule, and `acc` grants no write. The loop is cut
+  at its head, a cut per trip done, and at its return; at `.loop i`, `rdx` is
+  `i`, `rax` the fold over the first `i` bytes (`prefixHash`), and the
+  memory the slice's bytes at `rdi` (the template's memory part, below).
+- `GooseAsm/Slice.lean`: `Slice.bytes`, the elements of a `u8` slice as the
+  bytes a points-to assertion holds, which a contract with a slice argument
+  and the audit both name.
 - `GooseAsm/Div.lean`: hiss's `/` and `%` of `u32`s (`Hiss.div`,
   `Hiss.emod`) as `BitVec`'s unsigned division and remainder of the bits,
   what `div` leaves in `eax` and `edx` (X86WP's `wpS_divl_hi0`), for a
@@ -233,7 +258,10 @@ requires the call to land on the panic routine's symbol.
 - `link/`: a Goose program linking the proved files themselves and checking
   them against Goose's own code on a million random inputs each (for
   `grid_cell` and `grid_cell_at`, widths that are not zero; for
-  `hash_rounds`, up to 1,023 rounds):
+  `hash_rounds`, up to 1,023 rounds; for `fnv1a`, slices up to 1,023 bytes
+  long of a buffer of random bytes, from any offset, empty every sixteenth
+  time, the slice passed to the file as goose passes one to C, a `{ data,
+  len }` struct, which System V gives `rdi` and `rsi`):
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
   `CMakeLists.txt` assembles `../../text/add3.asm` and each
@@ -279,19 +307,21 @@ requires the call to land on the panic routine's symbol.
   a table would be checked byte for byte where its first use reaches. Any
   failure names the file's line and why. With `--corrupt`, `link/corrupt.py`
   then patches copies of each program, finding the bytes with its own
-  reading of the ELF file, in three places: `qr_step.asm`'s `rol eax, 16` made
+  reading of the ELF file, in four places: `qr_step.asm`'s `rol eax, 16` made
   a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed at
-  `grid_cell_at`'s entry, and `hash_rounds.asm`'s `jne .L1` one byte short;
-  the check must fail on each, at that line (`qr_step.asm:10`,
-  `grid_cell.asm:34`, `hash_rounds.asm:15`). CI's link job runs both on `t`;
+  `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short, and
+  `fnv1a.asm`'s `movzx r9d, byte [rdi+rdx]` made to read `[rdi+rdx*2]` (its
+  SIB byte's scale); the check must fail on each, at that line
+  (`qr_step.asm:10`, `grid_cell.asm:34`, `hash_rounds.asm:15`,
+  `fnv1a.asm:12`). CI's link job runs both on `t`;
   the link test on a Linux machine runs them on the programs and JIT
   libraries of clang 17 and GCC 14.1, with nasm and with goose-asm.
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the eight),
-with everything they depend on (9,144 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the nine),
+with everything they depend on (9,267 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -329,7 +359,12 @@ and added, and callee-saved registers not observed.
 Once for all of them it writes the convention they are stated in, in
 full: X86WP's `Contract.Meets` and what it is made of, `Contract.Outcome`,
 System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
-`Reserve`, `Owned`) and the placement (`XInfixAt`). The callee-saved
+`Reserve`, `Owned`), the placement (`XInfixAt`), and the memory: the
+separation logic `pre`, `post` and the caller's frame are stated in
+(`SepProp`, `Satisfies` and `KMatches`, which tie it to Kraken's memory,
+`sepConj`, `Disjoint`, `CellDisjoint`, `union`, `emp`, `anyHeap`) and the
+read-only bytes a slice's `pre` names (`pointsToBytesRO` by its
+equations, `pointsTo8RO`, `singletonRO`). The callee-saved
 registers are observed there, not in the contracts: with `r15` dropped
 from `SavedRegs` in a copy of Graken (X86WP's call rule, `afterCall_eq`,
 needs it, and was admitted with `sorry` for the test), the five theorems
@@ -362,7 +397,24 @@ The run fails, after writing the file, if:
 - `args` is not one equation per ghost field, in order, with that
   argument's System V register: the whole register for 64 bits, the low
   half for 32, and the low half zero- or sign-extended for 8 and 16 (the
-  narrow-args convention), nothing more;
+  narrow-args convention), nothing more. A slice of `u8` (goose-goose's
+  header writes `[:]1`, hiss's parameter is `Array UInt8`) takes two
+  registers, as goose's C passes its `gg_slice { void *data; int64_t len;
+  }`, the pointer then the length, and its equation is its length
+  register read as that `int64_t`, the number of elements:
+  `(regBits len t).toInt = ↑x.data.size`, which also says the length is
+  not negative and below 2^63. Its pointer register is `pre`'s and `acc`'s;
+- `pre` and `post` are not exactly, in order, the bytes of each slice
+  argument, read-only, where its pointer register points (`rdi ↦ᵣ
+  Slice.bytes x.data`), the same pieces in both, or `acc` not exactly read
+  access to them (`RdOK rdi x.data.size`); with no slice they are `emp`,
+  `emp` and `True`. So a theorem assumes of memory only what its caller's
+  slices hold and gives the same bytes back, and writes none of them: a
+  read-only cell has no store rule, and `acc` grants no write. A piece more
+  (`⌜x.data.size < 100⌝`, or a writable byte at the slice's address, which
+  no heap holds beside the read-only one: a `pre` no caller meets), fewer bytes,
+  another register, read-write bytes, `post` at the return state's
+  register or `emp`, a longer or writable `acc`: all fail;
 - `pre`, `args` or `acc` reads the entry state other than through the
   argument registers and `rsp`, so never `rax`, or names the
   specification: none may assume the result;
@@ -399,7 +451,15 @@ a listed routine no file calls; in `res` of a `Res`, a plain equation, 16
 bits of 32, the success or the equation dropped, another value; of a plain
 specification, a value written by hand, 16 bits of 32; beside the
 placement, code no theorem is about, another file set's theorem's code,
-the own code twice, a hypothesis, the callee's placement first.
+the own code twice, a hypothesis, the callee's placement first. And for
+the slice shape, on `fnv1a`'s contract (18 of 18): in `pre`, the
+points-to dropped, read-write bytes, three bytes of them, at the length
+register, a fact on the ghost beside it, a writable byte at the same
+address beside it; in `post`, `emp`, read-write bytes, the return state's
+`rdi`; in `acc`, dropped, one byte, write access instead, write access
+besides; in `args`, the length unsigned (`toNat`), the pointer register,
+a bound on the size besides; in `res`, a value written by hand; in the
+ghost, a pointer field beside the bytes.
 
 `add3` is hand-written: it has no Goose source, so no specification, and
 its `res` is written by hand. It is on the audit's list of hand-written
@@ -408,11 +468,12 @@ source that is not on the list fails.
 
 The checks leave to the reviewer of the diff: the program (code emitted
 afresh has another MANIFEST hash, and its instructions are printed); the
-content of a specification, shown by its body and hash; `post`, and what
-a piece of `pre` or `acc` says once it reads a register (the checks see
-which registers, not what is said of them, so a ghost condition joined
-to a register read in one piece passes; all are `emp` and `True` now);
-the narrow-args convention itself, an explicit assumption; the stack
+content of a specification, shown by its body and hash; the slice
+convention (that goose passes a slice as `{ data, len }` in two
+registers, that hiss's `Array UInt8` is the elements, `Slice.bytes`'s
+order, and that `[:]1` is a `u8` slice: goose-goose's header gives the
+elements' width alone, and `i8` or `bool` elements would need hiss's type
+to say so); the narrow-args convention itself, an explicit assumption; the stack
 reservation, bounded but not fixed; add3's `res`; the convention, on a
 Graken bump; and the list of panic routines, with what each stands for
 (that a routine prints the C's message and never returns is the C
@@ -428,10 +489,11 @@ When a statement changes on purpose (a new routine, a contract that reads
 memory, a Graken or hiss bump), run `./statements.sh`, review `git diff
 statements.txt`, in which every changed line of a type, a contract or the
 convention is a change of what is proved, and commit it with the change
-that made it. A kind of contract the checks do not know yet (a pointer
-argument described by `pre`, a vector argument, a result in memory) fails
-a check by design: extend the check in `Statements.lean` in the same
-change, so that it is reviewed with it.
+that made it. A kind of contract the checks do not know yet (a slice of
+wider elements, a slice the function writes, a pointer to a struct, a
+vector argument, a result in memory) fails a check by design: extend the
+check in `Statements.lean` in the same change, so that it is reviewed
+with it, as the `u8` slice was with `fnv1a`.
 
 `text/regen.sh path/to/goose-goose.git@REF path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
@@ -464,7 +526,8 @@ translation emitted afresh changes its SHA-256 in `statements.txt`.
 
 ## A loop proof, as a template
 
-What `hash_rounds_meets_code` needed, for the loops after it.
+What `hash_rounds_meets_code` needed, for the loops after it, and what
+`fnv1a_meets_code` added for a loop over memory (the last part).
 
 **Which loops can be proved.** A specification is hiss's translation, and
 hiss 0.7.0+dev (and 0.7.3, the same) translates:
@@ -482,10 +545,9 @@ hiss 0.7.0+dev (and 0.7.3, the same) translates:
   be proved about them. hiss's `--bounded-loops` turns a `while i < n { ...;
   i += 1; }` into a `for` over `Hiss.rangeCount i n`; recursion needs hiss to
   emit a terminating definition (a fuel, or `termination_by`) first.
-- `for x in s` over a slice to a `for` over the `Array`: provable, with the
-  slice's memory in the contract, a shape the statement audit does not
-  know yet (a slice argument, a pointer and a length, and a `pre` that
-  reads memory), to be added to it with the first such proof.
+- `for x in s` over a slice to a `for x in s` over its `Array` in `Id.run
+  do`, `Array.forIn`, whose equations Lean has: provable, and proved for
+  `fnv1a`, with the slice's memory in the contract (the last part).
 
 **The specification as a function of the trip count.** `unfold` the
 function, then `simp only [Std.Legacy.Range.forIn_eq_forIn_range',
@@ -555,7 +617,87 @@ step and specification lemmas.
 (`s += i`, B2.4 counts it up and compares): a second register as `lo + i`
 in the invariant, and `foldl_range'_succ`. Nested loops: an inner cut
 indexed by both counts, the measure lexicographic (`X86WP.Loop.lex`). A
-loop over a slice: the slice's points-to in `pre` and in the cut's `mem`.
+loop over a slice: below.
+
+### A loop over memory
+
+What `fnv1a_meets_code` added, for loops that read a slice.
+
+**The specification as a fold over the prefix.** hiss's `for b in data`
+over the `Array` is `Array.forIn`; `unfold` the function, then `simp only
+[Array.forIn_pure_yield_eq_foldl, Array.foldl_toList, Id.run_pure,
+Id.run_bind]` and `rfl` against the step as hiss writes it give
+`fnv1a_eq`, the fold of `step` over `data.toList`. The state after `i`
+trips is the fold over `data.toList.take i` (`prefixHash`): no trip is the
+initial value (`prefixHash_zero`), one trip more is `step` of the next
+element (`prefixHash_succ`, by `List.take_succ_eq_append_getElem` and
+`List.foldl_append`), and `i = data.size` is hiss's value
+(`prefixHash_size`, `List.take_length`). The step lemma is the body as the
+code computes it, here `(step h b).toBitVec = (h.toBitVec ^^^
+b.toBitVec.setWidth 64) * 1099511628211#64` (`simp` with hiss's
+`cast_u8_u64_eq`).
+
+**The contract.** The ghost is hiss's parameters, the slice an `Array
+UInt8`; the slice is two registers, the pointer then the length. `args`
+is the length register read as goose's `int64_t`: `rsi.toBitVec.toInt =
+data.size`, which bounds the size below 2^63, so the code's signed tests
+(`jle` on the length, `jl` at the back edge) are the spec's count; `toNat`
+would not do, a length from 2^63 up being negative to the code. `pre`
+and `post` are `rdi ↦ᵣ Slice.bytes data`, read-only bytes, the same in
+both, `acc` is `RdOK rdi data.size`, and the reservation 0: the code reads
+the slice and writes nothing. The audit checks exactly this shape.
+
+**The invariant's memory.** The cuts after the entry state the slice's
+bytes at the cut's own `rdi` (`s.regs.rdi.toBitVec ↦ᵣ Slice.bytes
+data`), with `s.regs.rdi = t.regs.rdi` among the facts: the address the
+code computes is `s.rdi + s.rdx`, so the read's offset normalises to
+`rdx`. At the entry's `xcut`, the entry's `pre` (at `t.regs.rdi`) is
+turned into it by `hdi`; at the return, back. The other facts are the
+template's, with `rdx.toNat = i`, `rsi.toInt = data.size` and
+`RdOK rdi data.size` (for the read's access) kept.
+
+**The read.** `movzx r9d, byte [rdi+rdx]` is stepped by `xrun` itself once
+the module imports `X86WP.Rules.Window`, whose `@[xside]` lemma
+`MemRd.of_bytesRO_in` reads a load at any offset of read-only bytes (and
+`MemRd.of_bytes_in` of read-write ones): it picks `rdi ↦ᵣ bytes` out of the
+memory, solves the offset `(rdi + rdx - rdi).toNat` to `rdx.toNat`, and
+asks `rdx.toNat + 1 ≤ bytes.length` of `omega`, which needs `hlen :
+(Slice.bytes data).length = data.size` in the context (put there before
+`xrun`); the access `RdOK (rdi + rdx) 1` comes from `RdOK rdi data.size`
+in the context (`RdOK.within`). The value is `wordOfBytes .W8` of the one
+byte at that offset, element `i` by `byte_at` (`List.drop_eq_getElem_cons`,
+`bytesW_W8`, `wordOfBytes_bytesW`), zero-extended twice
+(`BitVec.setWidth_setWidth`).
+
+**The conditions.** `test rsi, rsi` and `jle` give `(rsi.msb || rsi == 0)`,
+which `jle_taken` makes `data.size = 0`; `cmp rdx, rsi` and `jl` after
+`add rdx, 1` give `(rdx + 1).slt rsi`, which `jl_taken` makes `i + 1 <
+data.size`: both from `len_toNat`, the length register as a number below
+2^63 (`BitVec.toInt_eq_toNat_cond`), with `BitVec.slt_iff_toInt_lt` and
+`BitVec.toInt_eq_toNat_of_lt`.
+
+**Two cares of the kernel.** The elaborator takes a second over the loop
+region; Lean's kernel, checking it, took minutes and gigabytes, in two
+places (`debug.skipKernelTC` tells the two apart):
+
+- `xcut`, whose `dsimp` restates the cut's facts of the state after a trip,
+  a record whose `rax` holds `(h ^ b) * 1099511628211#64`, as facts of its
+  fields. The kernel most likely unfolds the product's arithmetic where it
+  compares the record with the cut's state, before it reduces the
+  projections. So rewrite the new register's value to its spec form before
+  `xcut` (`rw [hstep]`, `hstep : <the product> = (prefixHash data (i +
+  1)).toBitVec`, from the step lemma): the kernel then meets `prefixHash`,
+  which does not unfold, and the check takes no time. `hash_rounds`'s `<<<
+  5`, `-` and `+ 7` met no such cost.
+- A `ret` stepped straight after the trip (`xrun` following the fall-through
+  into `.L3`), on the same record: cut the return too (`Cut.done` at `.L3`,
+  measure 0), so that `ret` runs on the cut's own state, and the trip's
+  last fall-through is an `xcut .done`.
+
+**No lemma was added to Graken or X86WP.** The pinned Graken (138a55b)
+reads the load and decodes its bytes (`44 0f b6 0c 17`); the new lemmas
+are GooseAsm's: `Slice.lean`, and the module's own specification, step,
+read and condition lemmas.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.

@@ -63,11 +63,12 @@ go. In a trip, `movzx` reads byte `i`: X86WP's `MemRd.of_bytesRO_in` (`X86WP.Rul
 
 Two cares of the kernel: the trip's new `rax`, `(h ^ b) * 1099511628211`, is rewritten to its spec
 form `prefixHash data (i + 1)` (`hstep`) before `xcut`, and the return is a cut of its own. Without
-them Lean's kernel, checking that the cut's facts of the state after the trip are those of a record
-with that product in `rax`, compared the record with the entry's state field by field and unfolded
-the product by the 64-bit prime into `Nat.mul`'s unary recursion: minutes and gigabytes where the
-elaborator took a second (with `debug.skipKernelTC` the proof elaborated at once). A `ret` stepped
-straight after the trip compared the states the same way.
+them the elaborator took a second over the loop region and Lean's kernel, checking it, minutes and
+gigabytes (with `debug.skipKernelTC` the proof checked at once): at `xcut`, whose `dsimp` restates the
+cut's facts of the record after the trip as facts of its fields, and at a `ret` stepped straight
+after the trip, on that record. The kernel most likely unfolds the product's arithmetic where it
+compares the record with the cut's state, before it reduces the projections; with `rax` rewritten,
+it meets `prefixHash`, which does not unfold, and both checks take no time.
 -/
 
 open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
