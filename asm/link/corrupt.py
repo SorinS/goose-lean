@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""corrupt.py PROGRAM CHECK [ARG...]: the byte check, tested the honest way.
+
+PROGRAM links the proved files (bytecheck.sh has already checked it: CHECK PROGRAM ARG... passes). This script
+patches copies of it, each in one place, with nothing of the check's own code: its own reading of the ELF file
+(the section headers, the symbol table and the PT_LOAD segments, by Python's struct) finds the bytes, and the
+line each patch must be blamed on is found in the NASM file by its text:
+
+  - one byte of a proved function: qr_step.asm's `rol eax, 16` (c1 c0 10) rotates by 17;
+  - one call pointed elsewhere: grid_cell.asm's `call gg_asm_division_by_zero` calls grid_cell_at's entry;
+  - one jump inside a file: hash_rounds.asm's `jne .L1` falls one byte short of its label.
+
+For each, CHECK COPY ARG... must exit with 1 and print a FAIL line that names that file's line. Exits with 1
+if one does not.
+"""
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def read_elf(b):
+    """The defined symbols by name, and the file offset of an address, through the PT_LOAD segments."""
+    if b[:4] != b"\x7fELF" or b[4] != 2 or b[5] != 1:
+        sys.exit("not a little-endian ELF64 file")
+    phoff, shoff = struct.unpack_from("<QQ", b, 32)
+    phentsize, phnum, shentsize, shnum = struct.unpack_from("<HHHH", b, 54)
+    secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
+    loads = [p for p in (struct.unpack_from("<IIQQQQQQ", b, phoff + i * phentsize) for i in range(phnum))
+             if p[0] == 1]
+    symtab = [s for s in secs if s[1] == 2]
+    if len(symtab) != 1:
+        sys.exit("not one symbol table")
+    _, _, _, _, off, size, link, _, _, _ = symtab[0]
+    stroff = secs[link][4]
+    syms = {}
+    for k in range(1, size // 24):
+        name, _, _, shndx, value, _ = struct.unpack_from("<IBBHQQ", b, off + 24 * k)
+        if shndx == 0:
+            continue
+        n = b[stroff + name:b.index(b"\0", stroff + name)].decode()
+        syms.setdefault(n, []).append(value)
+
+    def offset(addr):
+        for _, _, o, vaddr, _, filesz, _, _ in loads:
+            if vaddr <= addr < vaddr + filesz:
+                return o + addr - vaddr
+        sys.exit(f"no PT_LOAD segment maps {addr:#x}")
+
+    def sym(n):
+        if len(syms.get(n, [])) != 1:
+            sys.exit(f"not one symbol {n}")
+        return syms[n][0]
+
+    return sym, offset
+
+
+def line_of(path, pattern):
+    """The one line of the NASM file `path` that matches `pattern`."""
+    found = [k + 1 for k, l in enumerate(open(path).read().split("\n")) if re.fullmatch(pattern, l)]
+    if len(found) != 1:
+        sys.exit(f"{path}: {len(found)} lines match {pattern!r}, not one")
+    return found[0]
+
+
+def main():
+    prog, check = sys.argv[1], sys.argv[2:]
+    text = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "text")
+    data = open(prog, "rb").read()
+    sym, offset = read_elf(data)
+    cases = []
+
+    a = sym("qr_step_gg_function_1")
+    i = data.find(b"\xc1\xc0\x10", offset(a), offset(a) + 32)
+    if i < 0:
+        sys.exit("qr_step: no rol eax, 16 (c1 c0 10) in its first 32 bytes")
+    cases.append(("one byte of a proved function: qr_step.asm's rol eax, 16 by 17", {i + 2: 0x11},
+                  "qr_step/qr_step.asm", line_of(f"{text}/qr_step/qr_step.asm", r"\s*rol\s+eax, 16")))
+
+    a, panic, other = sym("grid_cell_gg_function_1"), sym("grid_cell_gg_asm_division_by_zero"), sym("grid_cell_gg_function_2")
+    calls = [k for k in range(64) if data[offset(a) + k] == 0xe8 and
+             a + k + 5 + struct.unpack_from("<i", data, offset(a) + k + 1)[0] == panic]
+    if len(calls) != 1:
+        sys.exit(f"grid_cell: {len(calls)} calls of the panic routine in its first 64 bytes, not one")
+    k = calls[0]
+    rel = struct.pack("<i", other - (a + k + 5))
+    cases.append(("one call pointed elsewhere: grid_cell.asm's call of the panic routine calls grid_cell_at's entry",
+                  {offset(a) + k + 1 + j: rel[j] for j in range(4)},
+                  "grid_cell/grid_cell.asm", line_of(f"{text}/grid_cell/grid_cell.asm", r"\s*call\s+gg_asm_division_by_zero")))
+
+    a = sym("hash_rounds_gg_function_1")
+    i = data.find(b"\x48\x83\xc7\xff\x75", offset(a), offset(a) + 64)
+    if i < 0:
+        sys.exit("hash_rounds: no add rdi, -1; jne (48 83 c7 ff 75) in its first 64 bytes")
+    cases.append(("one jump inside a file: hash_rounds.asm's jne .L1 one byte short", {i + 5: (data[i + 5] - 1) % 256},
+                  "hash_rounds/hash_rounds.asm", line_of(f"{text}/hash_rounds/hash_rounds.asm", r"\s*jne\s+\.L1")))
+
+    status = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for what, patch, asm, line in cases:
+            copy = bytearray(data)
+            for o, v in patch.items():
+                copy[o] = v
+            path = os.path.join(tmp, os.path.basename(prog) + ".corrupt")
+            open(path, "wb").write(copy)
+            r = subprocess.run([check[0], path] + check[1:], capture_output=True, text=True)
+            fails = [l for l in r.stdout.split("\n") if l.startswith("FAIL ")]
+            named = [l for l in fails if f"{asm}:{line}:" in l]
+            if r.returncode == 1 and named:
+                print(f"{what}: the check fails, at {asm}:{line}:")
+                for l in fails:
+                    print(f"  {l}")
+            else:
+                print(f"{what}: the check does not fail at {asm}:{line} (exit status {r.returncode})")
+                print(r.stdout + r.stderr)
+                status = 1
+    sys.exit(status)
+
+
+if __name__ == "__main__":
+    main()
