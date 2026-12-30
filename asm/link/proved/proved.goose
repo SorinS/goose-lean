@@ -41,12 +41,14 @@ extern fn gg_quarter_round_2(x: u32[16]&, ia: i64, ib: i64, ic: i64, id: i64, ba
 // panic.c: quarter_round.asm on x and the indices, 1 if it reached its panic
 // routine (which then returns here), 0 if it returned.
 extern fn quarter_round_try(x: u32[16]&, ia: i64, ib: i64, ic: i64, id: i64) -> i64;
-// text/chacha20's other files, from the MANIFEST quarter_round.asm is read
-// from: the byte check wants each of them in the program, and the linker keeps
-// only what the program calls. ChaCha20's block function as goose-goose B2.5
-// ships it (state and out by reference, its loop in assembly) and the B1
-// steps it inlines, checked here against Goose's own code, not proved.
+// GooseAsm/ChachaBlock.lean: ChaCha20's block function as goose-goose B2.5
+// ships it, state and out by reference, its loop in assembly: out the ten
+// double rounds' words plus the state's, the state as it was.
 extern fn gg_chacha_block_1(state: u32[16]&, out: u32[16]&, base: i64);
+// text/chacha20's other files, from the same MANIFEST: the byte check wants
+// each of them in the program, and the linker keeps only what the program
+// calls. The B1 steps chacha_block inlines, checked against Goose's own code;
+// no theorem is about them.
 extern fn gg_qr_step_3(a: u32, b: u32, d: u32, base: i64) -> u32;
 extern fn gg_qr_b12_5(b: u32, c: u32, d: u32, base: i64) -> u32;
 extern fn gg_qr_d8_6(a: u32, b: u32, d: u32, base: i64) -> u32;

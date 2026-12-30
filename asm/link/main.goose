@@ -343,10 +343,10 @@ fn main() {
     print("quarter_round: ", rfc[0], " ", rfc[1], " ", rfc[2], " ", rfc[3], " (", rfc_r,
           "); 1000000 random states (", rshared, " with two indices equal, ", rpanics,
           " with one out of bounds, to the panic routine), ", rbad, " differ");
-    // text/chacha20's other files, not proved (proved.goose): the steps on
-    // random words, and the block function on random states and outs, against
-    // Goose's own code; RFC 8439's block of section 2.3.2 first. The state
-    // must come back as it was.
+    // text/chacha20's other files (proved.goose): the steps on random words,
+    // which no theorem is about, and the block function on random states and
+    // outs, against Goose's own code; RFC 8439's block of section 2.3.2 first.
+    // The state must come back as it was.
     var sbad = 0;
     for i in 1000000 {
         x = x ^ (x << 13); x = x ^ (x >> 7); x = x ^ (x << 17);

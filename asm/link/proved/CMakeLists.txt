@@ -5,9 +5,9 @@
 # configured (goose-asm, say); and panic.c, the C runtime's routines the
 # division's files call on a zero divisor and the indexing files on an index
 # out of bounds. x86-64 Linux only. text/chacha20 holds goose-goose's seven
-# files of ChaCha20's benchmark (quarter_round.asm proved, the others
-# assembled for the byte check); its qr_step.asm is gg_qr_step_3, not
-# text/qr_step's gg_qr_step_1.
+# files of ChaCha20's benchmark (quarter_round.asm and chacha_block.asm
+# proved, the steps assembled for the byte check); its qr_step.asm is
+# gg_qr_step_3, not text/qr_step's gg_qr_step_1.
 cmake_minimum_required(VERSION 3.20)
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"))
     message(FATAL_ERROR "the proved files are x86-64 System V code: link them on x86-64 Linux")
