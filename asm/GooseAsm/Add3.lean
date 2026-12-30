@@ -19,7 +19,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.Add3
 
 -- The code: the files that text/MANIFEST lists (add3.asm, NASM text), read
--- when this module is built by Graken's NASM reader, each instruction's AT&T
+-- when this module is built by Graken's NASM code reader, each instruction's AT&T
 -- spelling then by Kraken's parser, which must give the same term; each file
 -- pinned by its SHA-256 and checked against the allowed instruction forms.
 -- The proof is about exactly the file that gets assembled and linked.

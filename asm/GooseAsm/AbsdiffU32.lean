@@ -28,7 +28,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.AbsdiffU32
 
 -- The code: the file that text/absdiff_u32/MANIFEST lists, exactly as
--- goose-goose emitted it, read when this module is built by Graken's NASM
+-- goose-goose emitted it, read when this module is built by Graken's NASM code
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
 asm_text_nasm text from "../text/absdiff_u32/MANIFEST" sha256 "bcf62130cb928b0faeaf61bcf01446c72a2402bdf29721191145ed426a4cfd02" allowed "../text/allowed-instructions.tsv"

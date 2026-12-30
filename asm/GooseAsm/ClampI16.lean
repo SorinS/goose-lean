@@ -30,7 +30,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.ClampI16
 
 -- The code: the file that text/clamp_i16/MANIFEST lists, exactly as goose-goose
--- emitted it, read when this module is built by Graken's NASM reader and, on
+-- emitted it, read when this module is built by Graken's NASM code reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
 asm_text_nasm text from "../text/clamp_i16/MANIFEST" sha256 "444989f8ba2d0cb3f51cd4d0b3b79befe4deeba1a844b5fb634a9502ef12e258" allowed "../text/allowed-instructions.tsv"

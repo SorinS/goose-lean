@@ -2,7 +2,7 @@
 namespace proved;
 extern fn add3(a: u64) -> u64;   // GooseAsm/Add3.lean: rax = rdi + 3
 // goose-goose names each function after its name and specialization (since
-// B2.5, gg_qr_step_1 and so on), which are these files' symbols as nasm
+// B2.5, gg_qr_step_1 and so on), which are these files' symbols as goose-asm
 // assembles them, and gives every function a trailing frame base, which these
 // ignore.
 // GooseAsm/QrStep.lean: rax = qr_step(a, b, d), hiss's translation.

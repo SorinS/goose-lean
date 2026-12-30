@@ -31,7 +31,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.WellKnownPort
 
 -- The code: the file that text/well_known_port/MANIFEST lists, exactly as
--- goose-goose emitted it, read when this module is built by Graken's NASM
+-- goose-goose emitted it, read when this module is built by Graken's NASM code
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
 asm_text_nasm text from "../text/well_known_port/MANIFEST" sha256 "199347634820696c779b494670762802020a22c0cbff3dc2d7c9b683d464d5a5" allowed "../text/allowed-instructions.tsv"

@@ -97,7 +97,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.XorInto
 
 -- The code: the file that text/xor_into/MANIFEST lists, exactly as goose-goose emitted it, read when
--- this module is built by Graken's NASM reader and, on each instruction's AT&T spelling, Kraken's
+-- this module is built by Graken's NASM code reader and, on each instruction's AT&T spelling, Kraken's
 -- parser, which must agree; pinned by its SHA-256 and checked against the allowed instruction forms.
 -- The file calls one function outside it, the C runtime's panic routine for an index out of bounds,
 -- which only `asm_text_nasm_open` admits, and only as named here. Its `%line` line is an empty line

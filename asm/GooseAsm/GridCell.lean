@@ -42,7 +42,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.GridCell
 
 -- The code: the files that text/grid_cell/MANIFEST lists, grid_cell.asm and grid_cell_at.asm,
--- exactly as goose-goose emitted them, read when this module is built by Graken's NASM reader and,
+-- exactly as goose-goose emitted them, read when this module is built by Graken's NASM code reader and,
 -- on each instruction's AT&T spelling, Kraken's parser, which must agree; pinned by its SHA-256 and
 -- checked against the allowed instruction forms. The files call one function outside them, the C
 -- runtime's panic routine, which only `asm_text_nasm_open` admits, and only as named here.

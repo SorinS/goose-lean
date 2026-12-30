@@ -1,6 +1,6 @@
 // The proved NASM files themselves, not copies: text/add3.asm and the files
 // of each text/<name>/ of goose-goose's, as their MANIFESTs pin them,
-// assembled by CMake's NASM support (CMakeLists.txt beside this file), with
-// panic.c, the C runtime's routines for a zero divisor and for an index out
-// of bounds. x86-64 Linux only.
+// assembled by goose-asm through CMake's NASM support (CMakeLists.txt beside
+// this file), with panic.c, the C runtime's routines for a zero divisor and
+// for an index out of bounds. x86-64 Linux only.
 cmake_target = "proved";

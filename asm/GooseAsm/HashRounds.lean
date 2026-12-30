@@ -64,7 +64,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.HashRounds
 
 -- The code: the file that text/hash_rounds/MANIFEST lists, exactly as goose-goose emitted it, read
--- when this module is built by Graken's NASM reader and, on each instruction's AT&T spelling,
+-- when this module is built by Graken's NASM code reader and, on each instruction's AT&T spelling,
 -- Kraken's parser, which must agree; pinned by its SHA-256 and checked against the allowed
 -- instruction forms. Its `%line` line is an empty line to the reader.
 asm_text_nasm text from "../text/hash_rounds/MANIFEST" sha256 "17c420d0c81b940d5053e15bad644313c10b3238ff354eb136457f475640a62b" allowed "../text/allowed-instructions.tsv"

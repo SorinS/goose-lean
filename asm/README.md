@@ -12,7 +12,7 @@ hiss's Lean library is a dependency, from the dev branch of our fork
 specifications are that hiss's translations of the Goose sources.
 
 ```bash
-lake build              # Kraken, X86WP, AsmRead, Graken's NASM reader, hiss, and the proofs in GooseAsm/
+lake build              # Kraken, X86WP, AsmRead, Graken's NASM code reader, hiss, and the proofs in GooseAsm/
 ```
 
 One Goose source goes two ways, and the assembly between them is read by
@@ -23,17 +23,17 @@ each tool that needs it:
 2. goose-goose compiles the same source to x86-64 assembly in NASM syntax:
    `text/<name>/<function>.asm`, a file for each function it takes.
 3. Graken reads that file when the proof's module builds: `asm_text_nasm`,
-   pinned by the MANIFEST's SHA-256. Its NASM reader gives each line's
+   pinned by the MANIFEST's SHA-256. Its NASM code reader gives each line's
    instruction, Kraken's own parser must give the same term for the line's
    AT&T spelling, and AsmRead's checker admits only the forms the allowed
    list marks `allowed`.
 4. X86WP's rules step through that program in Kraken's semantics, and the
    theorem says it meets a System V contract whose result is the
    specification.
-5. nasm assembles the same file, and `link/` checks the program that links
-   it against Goose's own code. goose-asm (0.3.1 or later), the assembler
-   written in Goose, takes nasm's place through `ASM_NASM`: its objects are
-   nasm's byte for byte, and the link test passes the same with it. With
+5. goose-asm, the assembler written in Goose, assembles the same file, and
+   `link/` checks the program that links it against Goose's own code. No
+   nasm is needed: goose-asm's objects are nasm's byte for byte, and nasm
+   can stand in through `ASM_NASM` where someone wants it. With
    goose-asm 0.4.0's `-g --cfi` (CMake's flags, from `ASM_NASMFLAGS` when
    the package is first configured) each object also carries a DWARF line
    table, into the Goose source that the file's `%line` lines name, and an
@@ -398,12 +398,13 @@ requires the call to land on the panic routine's symbol.
   the file and sees the panic routine reached, which returns to it by a long
   jump while it runs, so that a million calls fit in one process, and is
   goose-goose's C's routine otherwise):
-  `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
-  CMake installed. The package `proved`'s sidecar names a CMake target, whose
+  `goose build -o t main.goose` in `link/`, on Linux x86-64, with goose-asm
+  on PATH and CMake installed. The package `proved`'s sidecar names a CMake target, whose
   `CMakeLists.txt` assembles `../../text/add3.asm` and every file each
-  `../../text/<name>/MANIFEST` lists as ELF with CMake's NASM support: nasm,
-  or the assembler the environment variable `ASM_NASM` names when the
-  package is first configured. nasm reads a `.note.GNU-stack` section
+  `../../text/<name>/MANIFEST` lists as ELF with CMake's NASM support:
+  goose-asm from PATH, or the assembler the environment variable `ASM_NASM`
+  names when the package is first configured. The assembler reads a
+  `.note.GNU-stack` section
   before each file (`--before`), so the program's stack is not executable
   and the files stay as the proofs read them. Since B2.5 goose-goose names
   each function after its name and specialization (`gg_clamp_i16_1`,

@@ -85,7 +85,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.QuarterRound
 
 -- The code: the files that text/chacha20/MANIFEST lists (the seven functions goose-goose B2.5
--- emitted for chacha20.goose), exactly as emitted, read when this module is built by Graken's NASM
+-- emitted for chacha20.goose), exactly as emitted, read when this module is built by Graken's NASM code
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must agree; pinned by its
 -- SHA-256 and checked against the allowed instruction forms. The files call one function outside
 -- them, the C runtime's panic routine for an index out of bounds, which only `asm_text_nasm_open`

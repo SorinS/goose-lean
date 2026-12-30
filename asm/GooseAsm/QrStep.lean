@@ -29,7 +29,7 @@ open X86WP X86WP.Heap X86WP.Mech X86WP.Loop SepProp
 namespace GooseAsm.QrStep
 
 -- The code: the file that text/qr_step/MANIFEST lists, exactly as goose-goose
--- emitted it, read when this module is built by Graken's NASM reader and, on
+-- emitted it, read when this module is built by Graken's NASM code reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
 asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "5396a63458d0fbdfcc6f652f5dd3c687589a73659b5bc505069429a3aa62761e" allowed "../text/allowed-instructions.tsv"
