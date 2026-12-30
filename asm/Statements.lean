@@ -37,7 +37,7 @@ assumes of it only what its caller's slice holds and writes none of it, and read
 write access for a slice it writes (`u8[:]`) or an array by reference (`u32[N]&`), whose bytes in
 `post` are the elements hiss's function gives for it; `res` is hiss's function of the arguments in at
 least the result type's bits of `rax` (for a function that can abort, a `Hiss.Res`, the value it
-succeeds with; for a `void` function that writes a slice or an array, that it succeeds); and `ends`
+succeeds with; for a `void` function that writes slices or arrays, that it succeeds); and `ends`
 is `False`, no outcome but the return, or, for a function that can abort, exactly the panic: hiss's
 function is the abort a panic routine of the audit's list stands for, and control is at that
 routine's entry, entered as System V enters a function.
@@ -255,6 +255,21 @@ def paramType? (h : String) : Param → Option Expr
   | .value => (leanType? h).map (mkConst ·)
   | .slice _ => some u8Slice
   | .words _ => some u32Array
+
+/-- The type of what hiss's `void` function gives for the slices and arrays it writes, in order: the
+one's elements, or the right-nested tuple of them all (`A × B` for two). -/
+def writtenType : List Expr → Option Expr
+  | [] => none
+  | [a] => some a
+  | a :: rest => (writtenType rest).map fun r => mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) a r
+
+/-- Component `m` of `v`, a value of the `writtenType` of `n` written parameters: `v` itself for one,
+else the `m`-th of the right-nested tuple (`v.1`, `v.2` for two). -/
+def writtenPart (v : Expr) : Nat → Nat → MetaM Expr
+  | 1, _ => pure v
+  | _ + 1, 0 => mkAppM ``Prod.fst #[v]
+  | n + 1, m + 1 => do writtenPart (← mkAppM ``Prod.snd #[v]) n m
+  | 0, _ => pure v
 
 /-- `u32[N]&`, as the Goose source writes a reference to an array of `N` `u32`s: `N`. -/
 def wordsRef? (ty : String) : Option Nat := do
@@ -570,11 +585,12 @@ can abort), is the specification; the module imports Hiss alone. The source's li
 parameters' types as written (`sourceParams`): each must be the header's, but for a slice of `u8`,
 the header's `[:]1`, which is `const u8[:]`, a slice the function may only read, or `u8[:]`, one it
 may write; and for a reference to an array of `u32`, the header's `&<B>`, which is `u32[N]&` with `4 *
-N = B`, an array the function may write. A `void` function that writes exactly one slice or array is
-translated by hiss to a `Hiss.Res` of its elements after the call, `Array UInt8` or `Array UInt32`
-(hiss returns each slice or reference a function may write, after its result if it has one): the one
-such shape the audit knows. A function that writes and returns a value, or writes two, is not a shape
-the audit knows yet, nor is a `void` function that writes none. -/
+N = B`, an array the function may write. A `void` function that writes slices or arrays is translated by
+hiss to a `Hiss.Res` of their elements after the call, `Array UInt8` or `Array UInt32`, or for several
+the tuple of them in order (`Array UInt32 × Array UInt32` for two; hiss returns each slice or reference
+a function may write, after its result if it has one): the one such shape the audit knows. A function
+that writes and returns a value is not a shape the audit knows yet, nor is a `void` function that writes
+none. -/
 def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (Except String Spec) := do
   let source := (sourceOf dir).toString
   let asm := dir / s!"{stem}.asm"
@@ -626,10 +642,10 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
   let fileSha ← sha256File file
   let sourceSha ← sha256File source
   if ret == "void" then
-    let [(_, value)] := written
-      | return .error s!"{asm}: a void function that writes {written.length} slices or arrays: the audit knows a void function that writes one u8[:] or u32[N]&, whose elements hiss's function gives"
+    let some value := writtenType (written.map (·.2))
+      | return .error s!"{asm}: a void function that writes no slice or array: not a shape the audit knows"
     unless res.isAppOfArity ``Hiss.Res 1 && res.appArg! == value do
-      return .error s!"{fn}'s type does not end in Hiss.Res ({if value == u8Slice then "Array UInt8" else "Array UInt32"}), the elements of the slice or array it writes, as hiss translates a void function that writes one"
+      return .error s!"{fn}'s type does not end in Hiss.Res of the elements of the {written.length} slices or arrays it writes, in order (a tuple for several), as hiss translates a void function that writes them"
     return .ok { fn, module, file, fileSha, header, source, sourceSha, rax? := none, value,
                  errs := true, params := kinds, decl := srcLine, declLine := lineNo }
   unless written.isEmpty do
@@ -808,7 +824,8 @@ the same bytes back and writes none of them (a read-only cell has no store rule)
 function writes (`u8[:]`) is read-write bytes, `pointsToBytes (regBits ptr t) (Slice.bytes x.f)`, in
 `pre`, with write access, `WrOK (regBits ptr t) x.f.size`; and in `post`, the elements hiss's
 function gives for it, `∃∗ v, ⌜spec <the ghost's fields> = Except.ok v⌝ ∗ pointsToBytes (regBits ptr
-t) (Slice.bytes v)`: where the call returns, the slice holds what hiss's function succeeds with. An
+t) (Slice.bytes v)`: where the call returns, the slice holds what hiss's function succeeds with (of a
+function that writes several, its part of hiss's tuple, `v.1`, `v.2`, a piece of its own each). An
 array of `N` `u32`s by reference (`u32[N]&`), which the function may write, is the same with its
 elements' little-endian bytes, `Words.bytes`, and write access to its `4 * N` bytes, `WrOK (regBits
 ptr t) (4 * N)`, a numeral. A read-write cell is exclusive, read-only cells are not
@@ -842,10 +859,13 @@ def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host :
           let fs := (getStructureFields env ghost).map fun f => mkApp (.const (ghost ++ f) []) x
           let app := mkAppN (.const sp.fn []) fs
           pres := pres.push (← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, bytes])
+          -- which of the written ones it is, in order: its part of hiss's value
+          let nw := sp.params.countP (·.writes)
+          let m := ((sp.params.take j).countP (·.writes))
           let after ← withLocalDeclD `v sp.value fun v => do
             let ok ← mkAppOptM ``Except.ok #[mkConst ``Hiss.Abort, sp.value, v]
             let piece ← mkAppM ``X86WP.Heap.SepProp.sepConj #[← mkAppM ``X86WP.Heap.SepProp.pure #[← mkEq app ok],
-              ← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, mkApp enc v]]
+              ← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, mkApp enc (← writtenPart v nw m)]]
             mkAppOptM ``X86WP.Heap.SepProp.sepExists #[sp.value, ← mkLambdaFVars #[v] piece]
           posts := posts.push (expand env after)
           -- write access to its bytes: a slice's size, or an array's `4 * N`, as a numeral
