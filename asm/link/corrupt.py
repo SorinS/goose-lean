@@ -8,7 +8,8 @@ line each patch must be blamed on is found in the NASM file by its text:
 
   - one byte of a proved function: qr_step.asm's `rol eax, 16` (c1 c0 10) rotates by 17;
   - one call pointed elsewhere: grid_cell.asm's `call gg_asm_division_by_zero` calls grid_cell_at's entry;
-  - one jump inside a file: hash_rounds.asm's `jne .L1` falls one byte short of its label;
+  - one jump inside a file: hash_rounds.asm's `jne .L6`, the back edge of its turns of eight (add rdi, -1;
+    jne, 48 83 c7 ff 75), falls one byte short of its label;
   - one memory read: fnv1a.asm's `movzx r9d, byte [rdi+rdx]` (44 0f b6 0c 17) reads [rdi+rdx*2], its SIB
     byte's scale changed;
   - one memory write: xor_into.asm's `xor [rdi+r8], r9b` (46 30 0c 07) becomes `or [rdi+r8], r9b`, its
@@ -101,11 +102,11 @@ def main():
                   "grid_cell/grid_cell.asm", line_of(f"{text}/grid_cell/grid_cell.asm", r"\s*call\s+gg_asm_division_by_zero")))
 
     a = sym("gg_hash_rounds_1")
-    i = data.find(b"\x48\x83\xc7\xff\x75", offset(a), offset(a) + 64)
+    i = data.find(b"\x48\x83\xc7\xff\x75", offset(a), offset(a) + 96)
     if i < 0:
-        sys.exit("hash_rounds: no add rdi, -1; jne (48 83 c7 ff 75) in its first 64 bytes")
-    cases.append(("one jump inside a file: hash_rounds.asm's jne .L1 one byte short", {i + 5: (data[i + 5] - 1) % 256},
-                  "hash_rounds/hash_rounds.asm", line_of(f"{text}/hash_rounds/hash_rounds.asm", r"\s*jne\s+\.L1")))
+        sys.exit("hash_rounds: no add rdi, -1; jne (48 83 c7 ff 75) in its first 96 bytes")
+    cases.append(("one jump inside a file: hash_rounds.asm's jne .L6 one byte short", {i + 5: (data[i + 5] - 1) % 256},
+                  "hash_rounds/hash_rounds.asm", line_of(f"{text}/hash_rounds/hash_rounds.asm", r"\s*jne\s+\.L6")))
 
     a = sym("gg_fnv1a_1")
     i = data.find(b"\x44\x0f\xb6\x0c\x17", offset(a), offset(a) + 64)
