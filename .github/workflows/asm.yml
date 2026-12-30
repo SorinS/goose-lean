@@ -77,17 +77,19 @@ jobs:
           # The objects carry .note.GNU-stack (proved/CMakeLists.txt): the
           # stack stays not executable.
           test "$(readelf -lW t | awk '/GNU_STACK/ { print $7 }')" = RW
-      # grid_cell.asm with a zero width, and grid_cell_at.asm, into which
-      # goose-goose inlined it, must end as goose-goose's C does: the
-      # runtime's message on stderr, exit status 1.
-      - name: A zero divisor ends in the C runtime's panic
+      # grid_cell.asm with a zero width, grid_cell_at.asm, into which
+      # goose-goose inlined it, and xor_into.asm with a src shorter than its
+      # dst must end as goose-goose's C does: the runtime's message on
+      # stderr, exit status 1.
+      - name: A zero divisor and an index out of bounds end in the C runtime's panics
         run: sh panic.sh ./t
       # Graken's byte check, from the commit asm/ pins: the bytes of every
       # proved function in t decode to the instructions its theorem is about,
       # every call outside its file lands on its symbol (statements.txt names
       # the MANIFESTs and their pins). Then copies of t with one byte of a
       # proved function changed, one call pointed elsewhere, one jump made
-      # short and one memory read's address changed must each fail it, at
-      # their line.
+      # short, one memory read's address changed, one store made another
+      # instruction and one bounds check inverted must each fail it, at their
+      # line.
       - name: The bytes of every proved function in t are its theorem's (byte check, A5)
         run: bash bytecheck.sh --corrupt ./t

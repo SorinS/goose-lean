@@ -2,22 +2,25 @@
 # copies (text/add3.asm and the files of each text/<name>/ of goose-goose's,
 # as their MANIFESTs pin them), assembled as ELF objects by nasm, or by the
 # assembler that the environment variable ASM_NASM names when the package is
-# first configured (goose-asm, say); and panic.c, the C runtime's routine the
-# division's files call on a zero divisor. x86-64 Linux only.
+# first configured (goose-asm, say); and panic.c, the C runtime's routines the
+# division's files call on a zero divisor and xor_into.asm on an index out of
+# bounds. x86-64 Linux only.
 cmake_minimum_required(VERSION 3.20)
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"))
     message(FATAL_ERROR "the proved files are x86-64 System V code: link them on x86-64 Linux")
 endif()
 enable_language(C ASM_NASM)
 set(files ../../text/add3.asm)
-foreach(name qr_step well_known_port clamp_i16 absdiff_u32 hash_rounds fnv1a)
+foreach(name qr_step well_known_port clamp_i16 absdiff_u32 hash_rounds fnv1a xor_into)
     set(file ../../text/${name}/${name}.asm)
     list(APPEND files ${file})
     # goose-goose names each function it emits by its specialization, and
     # each of these files holds the first, gg_function_1: --prefix names the
     # symbol after the file (clamp_i16_gg_function_1) in the object's symbol
     # table, so the file's code is assembled as it is. nasm and goose-asm
-    # both take it.
+    # both take it. It names the functions a file calls outside it too:
+    # xor_into.asm's panic routine is xor_into_gg_asm_index_out_of_bounds
+    # (panic.c).
     set_source_files_properties(${file} PROPERTIES COMPILE_OPTIONS "--prefix;${name}_")
 endforeach()
 # text/grid_cell holds two files of one source, grid_cell.asm's

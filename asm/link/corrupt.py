@@ -10,7 +10,11 @@ line each patch must be blamed on is found in the NASM file by its text:
   - one call pointed elsewhere: grid_cell.asm's `call gg_asm_division_by_zero` calls grid_cell_at's entry;
   - one jump inside a file: hash_rounds.asm's `jne .L1` falls one byte short of its label;
   - one memory read: fnv1a.asm's `movzx r9d, byte [rdi+rdx]` (44 0f b6 0c 17) reads [rdi+rdx*2], its SIB
-    byte's scale changed.
+    byte's scale changed;
+  - one memory write: xor_into.asm's `xor [rdi+r8], r9b` (46 30 0c 07) becomes `or [rdi+r8], r9b`, its
+    opcode changed;
+  - one bounds check: xor_into.asm's `jae .Lbounds` after `cmp r8, rcx` (49 39 c8 73) becomes `jb`, the
+    panic taken where the index is in bounds.
 
 For each, CHECK COPY ARG... must exit with 1 and print a FAIL line that names that file's line. Exits with 1
 if one does not.
@@ -105,6 +109,18 @@ def main():
         sys.exit("fnv1a: no movzx r9d, byte [rdi+rdx] (44 0f b6 0c 17) in its first 64 bytes")
     cases.append(("one memory read: fnv1a.asm's movzx r9d, byte [rdi+rdx] reads [rdi+rdx*2]", {i + 4: 0x57},
                   "fnv1a/fnv1a.asm", line_of(f"{text}/fnv1a/fnv1a.asm", r"\s*movzx\s+r9d, byte \[rdi\+rdx\]")))
+
+    a = sym("xor_into_gg_function_1")
+    i = data.find(b"\x46\x30\x0c\x07", offset(a), offset(a) + 64)
+    if i < 0:
+        sys.exit("xor_into: no xor [rdi+r8], r9b (46 30 0c 07) in its first 64 bytes")
+    cases.append(("one memory write: xor_into.asm's xor [rdi+r8], r9b made or [rdi+r8], r9b", {i + 1: 0x08},
+                  "xor_into/xor_into.asm", line_of(f"{text}/xor_into/xor_into.asm", r"\s*xor\s+\[rdi\+r8\], r9b")))
+    i = data.find(b"\x49\x39\xc8\x73", offset(a), offset(a) + 64)
+    if i < 0:
+        sys.exit("xor_into: no cmp r8, rcx; jae (49 39 c8 73) in its first 64 bytes")
+    cases.append(("one bounds check: xor_into.asm's jae .Lbounds made jb", {i + 3: 0x72},
+                  "xor_into/xor_into.asm", line_of(f"{text}/xor_into/xor_into.asm", r"\s*jae\s+\.Lbounds")))
 
     status = 0
     with tempfile.TemporaryDirectory() as tmp:

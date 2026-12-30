@@ -24,3 +24,11 @@ extern fn grid_cell_gg_function_2(i: u32, width: u32, origin: u32, base: i64) ->
 // it only reads. goose passes the slice to C as a { data, len } struct, which
 // System V passes in rdi and rsi, as goose-goose's C passes its gg_slice.
 extern fn fnv1a_gg_function_1(data: const u8[:], base: i64) -> u64;
+// GooseAsm/XorInto.lean: dst[i] ^= src[i] for each byte of dst, a loop that
+// writes the slice in rdi and rsi and reads the one in rdx and rcx; where src
+// is shorter, it calls the panic routine, panic.c's
+// xor_into_gg_asm_index_out_of_bounds, which exits.
+extern fn xor_into_gg_function_1(dst: u8[:], src: const u8[:], base: i64);
+// panic.c: xor_into.asm on dst and src, 1 if it reached its panic routine
+// (which then returns here instead of ending the process), 0 if it returned.
+extern fn xor_into_try(dst: u8[:], src: const u8[:]) -> i64;
