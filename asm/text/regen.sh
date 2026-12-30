@@ -9,13 +9,14 @@
 #
 # The files are each function as goose-goose takes it on its own
 # (--leaves): its eligibility rules without B2.4's callers rule, which keeps
-# in C a function that a caller staying in C would inline. Every source's
-# main stays in C (it prints) and calls its functions, so under that rule a
-# source ships no file at all; --leaves is how goose-goose's make bench
-# times each function, as if its callers had moved too. A source with the
-# line `// regen.sh: --all` takes what --all adds besides (a function the
-# rules keep in C, a loop say), and every file --leaves writes must come out
-# the same with --all.
+# in C a function that a caller staying in C would inline; --leaves is how
+# goose-goose's make bench times each function, as if its callers had moved
+# too. A source with the line `// regen.sh: --all` takes what --all adds
+# besides (a function the rules keep in C, a loop say), and every file
+# --leaves writes must come out the same with --all. Since B2.5 a source's
+# main moves too, its prints islands of C, so that the callers rule lets its
+# functions go with it; main is no function a proof is about, and its file
+# (the one whose first line names main) is left out.
 #
 # Each file is written with --lines: before each run of instructions from
 # one line N of the Goose source, `%line N+0 asm/text/<name>/<name>.goose`,
@@ -35,9 +36,9 @@
 #   path/to/goose-goose.git       that checkout's working tree, as it is
 #
 # or a stage-1 compiler already built (an executable file).
-# Every text/<name>/ comes from goose-goose 3d553ef (B2.4, call trees: the
-# docs-intrinsics branch, now its main), and every translation from hiss
-# 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
+# Every text/<name>/ comes from goose-goose 24fd64d (B2.5: loops in
+# assembly, symbols from Goose names, gg_<name>_<id>), and every translation
+# from hiss 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
 src=${1:?$usage}
@@ -62,13 +63,22 @@ case $src in
 esac
 cd "$(dirname "$0")/.."
 lines="--lines --line-prefix=text/=asm/text/"
+# leave_main DIR: removes main's file from DIR, if goose-goose wrote one.
+leave_main() {
+    for f in "$1"/*.asm; do
+        [ -e "$f" ] || continue
+        if sed -n '1p' "$f" | grep -q '^; goose-goose: main('; then rm -f "$f"; fi
+    done
+}
 for src in text/*/*.goose; do
     dir=$(dirname "$src"); name=$(basename "$src" .goose)
     rm -rf "$tmp/s" "$tmp/a" && mkdir "$tmp/s" "$tmp/a"
     "$gg" -o "$tmp/out.c" -s "$tmp/s" --leaves $lines "$src"
+    leave_main "$tmp/s"
     out=$tmp/s
     if grep -q '^// regen.sh: --all' "$src"; then
         "$gg" -o "$tmp/out.c" -s "$tmp/a" --all $lines "$src"
+        leave_main "$tmp/a"
         for f in "$tmp"/s/*.asm; do
             [ -e "$f" ] || continue
             cmp -s "$f" "$tmp/a/$(basename "$f")" ||
