@@ -78,14 +78,14 @@ def main():
     sym, offset = read_elf(data)
     cases = []
 
-    a = sym("qr_step_gg_function_1")
+    a = sym("gg_qr_step_1")
     i = data.find(b"\xc1\xc0\x10", offset(a), offset(a) + 32)
     if i < 0:
         sys.exit("qr_step: no rol eax, 16 (c1 c0 10) in its first 32 bytes")
     cases.append(("one byte of a proved function: qr_step.asm's rol eax, 16 by 17", {i + 2: 0x11},
                   "qr_step/qr_step.asm", line_of(f"{text}/qr_step/qr_step.asm", r"\s*rol\s+eax, 16")))
 
-    a, panic, other = sym("grid_cell_gg_function_1"), sym("grid_cell_gg_asm_division_by_zero"), sym("grid_cell_gg_function_2")
+    a, panic, other = sym("gg_grid_cell_1"), sym("gg_asm_division_by_zero"), sym("gg_grid_cell_at_2")
     calls = [k for k in range(64) if data[offset(a) + k] == 0xe8 and
              a + k + 5 + struct.unpack_from("<i", data, offset(a) + k + 1)[0] == panic]
     if len(calls) != 1:
@@ -96,21 +96,21 @@ def main():
                   {offset(a) + k + 1 + j: rel[j] for j in range(4)},
                   "grid_cell/grid_cell.asm", line_of(f"{text}/grid_cell/grid_cell.asm", r"\s*call\s+gg_asm_division_by_zero")))
 
-    a = sym("hash_rounds_gg_function_1")
+    a = sym("gg_hash_rounds_1")
     i = data.find(b"\x48\x83\xc7\xff\x75", offset(a), offset(a) + 64)
     if i < 0:
         sys.exit("hash_rounds: no add rdi, -1; jne (48 83 c7 ff 75) in its first 64 bytes")
     cases.append(("one jump inside a file: hash_rounds.asm's jne .L1 one byte short", {i + 5: (data[i + 5] - 1) % 256},
                   "hash_rounds/hash_rounds.asm", line_of(f"{text}/hash_rounds/hash_rounds.asm", r"\s*jne\s+\.L1")))
 
-    a = sym("fnv1a_gg_function_1")
+    a = sym("gg_fnv1a_1")
     i = data.find(b"\x44\x0f\xb6\x0c\x17", offset(a), offset(a) + 64)
     if i < 0:
         sys.exit("fnv1a: no movzx r9d, byte [rdi+rdx] (44 0f b6 0c 17) in its first 64 bytes")
     cases.append(("one memory read: fnv1a.asm's movzx r9d, byte [rdi+rdx] reads [rdi+rdx*2]", {i + 4: 0x57},
                   "fnv1a/fnv1a.asm", line_of(f"{text}/fnv1a/fnv1a.asm", r"\s*movzx\s+r9d, byte \[rdi\+rdx\]")))
 
-    a = sym("xor_into_gg_function_1")
+    a = sym("gg_xor_into_1")
     i = data.find(b"\x46\x30\x0c\x07", offset(a), offset(a) + 64)
     if i < 0:
         sys.exit("xor_into: no xor [rdi+r8], r9b (46 30 0c 07) in its first 64 bytes")

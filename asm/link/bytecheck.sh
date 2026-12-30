@@ -9,8 +9,8 @@
 # The proved files are statements.txt's: each theorem's `code:` line names the
 # MANIFEST its asm_text_nasm line reads and that line's SHA-256 pin, which the
 # check requires of the MANIFEST, as it requires the MANIFEST's of each file.
-# The prefix of each MANIFEST's global and extern names is proved/CMakeLists.txt's:
-# none for text/MANIFEST, <name>_ for text/<name>/MANIFEST.
+# The files are assembled as they are (proved/CMakeLists.txt), so their global
+# and extern names are the program's symbols: no --prefix.
 #
 # The check is byte_check from the Graken commit asm/ pins (lake build
 # graken/byte_check in asm/), or BYTE_CHECK=path. With --corrupt, corrupt.py
@@ -30,8 +30,6 @@ if [ -z "$check" ]; then
 fi
 args=()
 while read -r manifest pin; do
-    dir=$(dirname "$manifest")
-    [ "$dir" = text ] || args+=(--prefix "${dir#text/}_")
     args+=(--sha256 "$pin" "$manifest")
 done < <(sed -n 's/^  code: .*, read by asm_text_nasm\(_open\)\{0,1\} from \(text\/[^ ]*MANIFEST\), sha256 \([0-9a-f]\{64\}\)$/\2 \3/p' \
     "$asm/statements.txt" | sort -u)
