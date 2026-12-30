@@ -1,10 +1,11 @@
 # goose-lean/asm
 
 Assembly proofs for goose-goose's code, on Graken (github.com/SorinS/goose-graken,
-pinned at 572d501): Kraken's x86-64 semantics with Doppio's program logic X86WP
-and its readers, copied with attribution into a fork of our own, and Graken's
-own reader of NASM text, which takes goose-goose's `%line` lines since 572d501. And routines proved against contracts. Its own Lake
-project (Lean 4.37.1),
+pinned at 138a55b): Kraken's x86-64 semantics with Doppio's program logic X86WP
+and its readers, copied with attribution into a fork of our own, Graken's
+own reader of NASM text, which takes goose-goose's `%line` lines since 572d501,
+and its byte check of linked programs (A5) since 138a55b. And routines proved
+against contracts. Its own Lake project (Lean 4.37.1),
 separate from goose-lean's metatheory, which keeps its no-dependency rule.
 hiss's Lean library is a dependency, from the dev branch of our fork
 (github.com/SorinS/hiss, 0.7.0 with our unmerged fixes, `0.7.0+dev`): the
@@ -38,6 +39,12 @@ each tool that needs it:
    table, into the Goose source that the file's `%line` lines name, and an
    `.eh_frame` entry for its function, so debuggers, profilers and
    unwinders walk through the proved code as through the C around it.
+6. Graken's byte check (A5) reads the program that links them
+   (`link/bytecheck.sh`): from each proved function's symbol, its bytes
+   decode to exactly the instructions its theorem is about, each label where
+   the proof puts it, and every call outside its file lands on that
+   function's symbol, so that neither the assembler nor the linker is
+   trusted.
 
 nasm encodes every line of the eight files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
@@ -47,8 +54,9 @@ outside its file (the panic routine) is `e8` and a placeholder that the
 object leaves to the linker: its one
 relocation, `R_X86_64_PC32` against that function with addend -4, makes the
 linked displacement the function's address less the next instruction's,
-which is the call the reader gives, and the check reads it so.
-A check of a binary against the proved program is Graken's next step (A5).
+which is the call the reader gives. The byte check (`link/`, below) reads the
+linked program itself, where the linker has filled the placeholder, and
+requires the call to land on the panic routine's symbol.
 
 - `text/`: the assembly the proofs are about, in NASM syntax. Each
   `MANIFEST` pins its files by SHA-256, and `allowed-instructions.tsv` is
@@ -251,6 +259,33 @@ A check of a binary against the proved program is Graken's next step (A5).
   refuses against a symbol another object could take over; `goose run`'s
   JIT library is one, so the package links its calls to its own
   definitions there (`-Bsymbolic`, for shared libraries only).
+
+  `link/bytecheck.sh [--corrupt] PROGRAM...` runs Graken's byte check,
+  `byte_check` from the pinned Graken (`lake build graken/byte_check` here,
+  or `BYTE_CHECK=path`), on each program that links the proved files: `t`,
+  or the JIT library `goose run` loads. The files are `statements.txt`'s:
+  each theorem's `code:` line names the MANIFEST its `asm_text_nasm` line
+  reads and that line's SHA-256 pin, which the check requires of the
+  MANIFEST, as the MANIFEST's of each file; the prefix of each MANIFEST's
+  names is `proved/CMakeLists.txt`'s (none for `text/MANIFEST`, `<name>_`
+  for `text/<name>/`). For every file, as the loader maps the program (from
+  `PT_LOAD` segments that are not writable, and no `DT_TEXTREL`): its first
+  label's symbol is in `.text`, exactly once; from there each instruction
+  line's bytes, decoded by Doppio's decoder, are the instruction Graken's
+  reader gives for the line, each label where the decoding reaches it; each
+  `extern` name is its symbol, and the call or jump that names it lands
+  exactly there (the panic routine, `grid_cell_gg_asm_division_by_zero`,
+  which is what an `ends`'s `label! "gg_asm_division_by_zero"` stands for);
+  a table would be checked byte for byte where its first use reaches. Any
+  failure names the file's line and why. With `--corrupt`, `link/corrupt.py`
+  then patches copies of each program, finding the bytes with its own
+  reading of the ELF file, in three places: `qr_step.asm`'s `rol eax, 16` made
+  a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed at
+  `grid_cell_at`'s entry, and `hash_rounds.asm`'s `jne .L1` one byte short;
+  the check must fail on each, at that line (`qr_step.asm:10`,
+  `grid_cell.asm:34`, `hash_rounds.asm:15`). CI's link job runs both on `t`;
+  the link test on a Linux machine runs them on the programs and JIT
+  libraries of clang 17 and GCC 14.1, with nasm and with goose-asm.
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
