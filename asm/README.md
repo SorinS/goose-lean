@@ -46,11 +46,11 @@ each tool that needs it:
    function's symbol, so that neither the assembler nor the linker is
    trusted.
 
-nasm encodes every line of the nine files as written: Doppio's decoder, as
+nasm encodes every line of the ten files as written: Doppio's decoder, as
 the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
 default optimization and at `-O0`, back as the instruction the reader gives,
 and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
-outside its file (the panic routine) is `e8` and a placeholder that the
+outside its file (a panic routine) is `e8` and a placeholder that the
 object leaves to the linker: its one
 relocation, `R_X86_64_PC32` against that function with addend -4, makes the
 linked displacement the function's address less the next instruction's,
@@ -219,6 +219,57 @@ requires the call to land on the panic routine's symbol.
   at its head, a cut per trip done, and at its return; at `.loop i`, `rdx` is
   `i`, `rax` the fold over the first `i` bytes (`prefixHash`), and the
   memory the slice's bytes at `rdi` (the template's memory part, below).
+- `GooseAsm/XorInto.lean`: the first loop that writes memory. The source,
+  `text/xor_into/xor_into.goose`, xors one byte slice into another, `for i
+  in 0..dst.len { dst[i] = dst[i] ^ src[i]; }`, as ChaCha20 xors its
+  keystream into the message (`// regen.sh: --all`, as `hash_rounds`).
+  goose-goose passes the two slices as goose's C passes two `gg_slice`s,
+  `dst` in `rdi` and `rsi`, `src` in `rdx` and `rcx`, counts an index up in
+  `r8`, and keeps `src[i]`'s bounds check, the C's `gg_index`, an unsigned
+  compare: `xor r8d, r8d`, `test rsi, rsi`, `jle .L3`; at `.L1` `cmp r8,
+  rcx`, `jae .Lbounds`, `movzx r9d, byte [rdx+r8]`, `xor [rdi+r8], r9b` (the
+  load and the store of `dst[i]` in one instruction), `add r8, 1`, `cmp r8,
+  rsi`, `jl .L1`; at `.L3` `nop`, `ret` and fifteen `nop`s; at `.Lbounds`
+  `sub rsp, 8` and `call gg_asm_index_out_of_bounds`, the C runtime's routine
+  for an index out of bounds. `dst[i]`'s two checks (the store's and the
+  load's) are not there: the index is below `dst`'s length by the loop's own
+  bound, so the first of the C's checks that can fail is `src[i]`'s too.
+  hiss translates `dst`, which the function may write (`u8[:]`, not `const
+  u8[:]`), to a `let mut` that it returns: `xor_into dst src : Hiss.Res
+  (Array UInt8)`, `dst` after the loop, its `for` in `Res`, `.error
+  .outOfBounds` from the `get` of `src` at `src.size`. `xor_into_meets_code`,
+  with no precondition on the lengths: where `src` is as long as `dst` at
+  least, the code returns and `dst` holds what hiss's `xor_into` succeeds
+  with; where it is shorter, control reaches the panic routine, and hiss's
+  `xor_into` is `.outOfBounds`. Its contract is the first to write memory
+  (the audit's shape below): `pre` is `dst`'s elements as read-write bytes
+  at `rdi` and `src`'s as read-only bytes at `rdx`, `(rdi ↦ₛ Slice.bytes dst)
+  ∗ (rdx ↦ᵣ Slice.bytes src)`; `acc` makes the first writable, `WrOK rdi
+  dst.size`, and the second readable; `post` gives `src`'s bytes back and
+  `dst`'s as hiss's value, `∃∗ v, ⌜xor_into dst src = .ok v⌝ ∗ (rdi ↦ₛ
+  Slice.bytes v)`; `res` is the success alone, `∃ v, xor_into dst src = .ok
+  v`, nothing of `rax`; `ends` is the panic outcome at
+  `gg_asm_index_out_of_bounds`, for `.outOfBounds`, and, as every `ends`,
+  says nothing of memory but the caller's frame: what `dst` holds at the
+  panic (its bytes before `src`'s end xored, as the C leaves them) is not
+  stated. The reservation is 16, for the panic path's call. The loop is cut
+  at its head, a cut per trip done, and at its return (the template's
+  writing part, below).
+
+  **Aliasing.** A read-write cell is exclusive, read-only cells are not
+  (X86WP's `CellDisjoint`), so `pre`'s `∗` makes `dst`'s bytes apart from
+  `src`'s and from the caller's frame: the theorem covers the calls whose
+  `dst` overlaps no other argument. That is what hiss's translation means,
+  each slice a value and `src` read as it was at the call, and what Goose's
+  `distinct` promises (`dst: distinct u8[:]`, goose's spec §7.1, checked at
+  every Goose call: goose v2026.7-109 refuses `xor_into(buf[1..5],
+  buf[0..4])` with it). The source cannot say `distinct` yet: goose v2026.6,
+  hiss 0.7.0+dev and goose-goose 3d553ef refuse it. Without it Goose lets a
+  `u8[:]` and a `const u8[:]` share storage (§11.3), and on overlapping
+  slices Goose, as the code, xors byte by byte and may read a byte of `src`
+  that an earlier trip wrote: `xor_into(buf[1..5], buf[0..4])` on `1 2 3 4 5`
+  leaves `1 3 0 4 1`, where hiss's value would leave `1 3 1 7 1`. The theorem
+  says nothing of such a call, and hiss's translation is not its meaning.
 - `GooseAsm/Slice.lean`: `Slice.bytes`, the elements of a `u8` slice as the
   bytes a points-to assertion holds, which a contract with a slice argument
   and the audit both name.
@@ -261,7 +312,18 @@ requires the call to land on the panic routine's symbol.
   `hash_rounds`, up to 1,023 rounds; for `fnv1a`, slices up to 1,023 bytes
   long of a buffer of random bytes, from any offset, empty every sixteenth
   time, the slice passed to the file as goose passes one to C, a `{ data,
-  len }` struct, which System V gives `rdi` and `rsi`):
+  len }` struct, which System V gives `rdi` and `rsi`; for `xor_into`, `dst`
+  a slice of one buffer of random bytes and `src` of another, up to 1,023
+  bytes from any offset, `dst` empty every sixteenth time, `src` as long as
+  `dst` or up to 7 bytes longer, but shorter every eighth time, where the
+  file must reach its panic routine having xored exactly `dst`'s bytes before
+  `src`'s end, as Goose's own code does before its bounds check fails: Goose's
+  own code runs on a copy of `dst`'s buffer, on those bytes, and the two
+  buffers must stay the same, around `dst` after each call and whole at the
+  end, and `src`'s buffer as it was; `proved/panic.c`'s `xor_into_try` runs
+  the file and sees the panic routine reached, which returns to it by a long
+  jump while it runs, so that a million calls fit in one process, and is
+  goose-goose's C's routine otherwise):
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
   `CMakeLists.txt` assembles `../../text/add3.asm` and each
@@ -277,12 +339,18 @@ requires the call to land on the panic routine's symbol.
   `grid_cell_`, which nasm gives to the names they call too, so each zero
   width's call reaches `grid_cell_gg_asm_division_by_zero`, which
   `proved/panic.c` defines as goose-goose's C defines
-  `gg_asm_division_by_zero`. `link/panic.sh PROGRAM` runs the program with
-  `divide-by-zero grid_cell` and `divide-by-zero grid_cell_at`, the panic
-  of the inlined division, and each must end as goose-goose's C ends on a zero
-  divisor: nothing on stdout, `goose runtime error: division by zero` on
-  stderr, exit status 1. A call of a function outside its file is nasm's
-  `call f`, an `R_X86_64_PC32` relocation, which an executable takes (as
+  `gg_asm_division_by_zero`; `text/xor_into`'s takes `xor_into_`, so its call
+  reaches `xor_into_gg_asm_index_out_of_bounds`, goose-goose's C's
+  `gg_asm_index_out_of_bounds` in `panic.c`. `link/panic.sh PROGRAM` runs the
+  program with `divide-by-zero grid_cell` and `divide-by-zero grid_cell_at`,
+  the panic of the inlined division, and each must end as goose-goose's C
+  ends on a zero divisor: nothing on stdout, `goose runtime error: division
+  by zero` on stderr, exit status 1; and with `index-out-of-bounds xor_into`,
+  `xor_into.asm` on a `src` shorter than its `dst`, called straight, which
+  must end as the C ends on an index out of bounds, `goose runtime error:
+  array index out of bounds`, exit status 1. A call of a function outside
+  its file is nasm's `call f`, an `R_X86_64_PC32` relocation, which an
+  executable takes (as
   `goose build` and goose-goose link the files) but a shared object
   refuses against a symbol another object could take over; `goose run`'s
   JIT library is one, so the package links its calls to its own
@@ -302,26 +370,30 @@ requires the call to land on the panic routine's symbol.
   line's bytes, decoded by Doppio's decoder, are the instruction Graken's
   reader gives for the line, each label where the decoding reaches it; each
   `extern` name is its symbol, and the call or jump that names it lands
-  exactly there (the panic routine, `grid_cell_gg_asm_division_by_zero`,
-  which is what an `ends`'s `label! "gg_asm_division_by_zero"` stands for);
+  exactly there (a panic routine, `grid_cell_gg_asm_division_by_zero` or
+  `xor_into_gg_asm_index_out_of_bounds`, which is what an `ends`'s `label!
+  "gg_asm_division_by_zero"` or `label! "gg_asm_index_out_of_bounds"` stands
+  for);
   a table would be checked byte for byte where its first use reaches. Any
   failure names the file's line and why. With `--corrupt`, `link/corrupt.py`
   then patches copies of each program, finding the bytes with its own
-  reading of the ELF file, in four places: `qr_step.asm`'s `rol eax, 16` made
+  reading of the ELF file, in six places: `qr_step.asm`'s `rol eax, 16` made
   a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed at
-  `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short, and
+  `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short,
   `fnv1a.asm`'s `movzx r9d, byte [rdi+rdx]` made to read `[rdi+rdx*2]` (its
-  SIB byte's scale); the check must fail on each, at that line
-  (`qr_step.asm:10`, `grid_cell.asm:34`, `hash_rounds.asm:15`,
-  `fnv1a.asm:12`). CI's link job runs both on `t`;
+  SIB byte's scale), `xor_into.asm`'s store `xor [rdi+r8], r9b` made `or`
+  (its opcode), and its bounds check's `jae .Lbounds` made `jb`; the check
+  must fail on each, at that line (`qr_step.asm:10`, `grid_cell.asm:34`,
+  `hash_rounds.asm:15`, `fnv1a.asm:12`, `xor_into.asm:14`,
+  `xor_into.asm:12`). CI's link job runs both on `t`;
   the link test on a Linux machine runs them on the programs and JIT
   libraries of clang 17 and GCC 14.1, with nasm and with goose-asm.
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the nine),
-with everything they depend on (9,267 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the ten),
+with everything they depend on (9,427 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -353,7 +425,8 @@ and added, and callee-saved registers not observed.
   included (`ends`, `acc`);
 - its specification: the function of hiss's translation that `res`
   names, with the translation's first line, SHA-256 and body, and the
-  SHA-256 of the Goose source;
+  SHA-256 of the Goose source and the source's line that declares the
+  function (which says which of its slices it may write);
 - any other definition of GooseAsm its type depends on, in full.
 
 Once for all of them it writes the convention they are stated in, in
@@ -362,9 +435,12 @@ System V's `Call`, `Ret` and `SavedRegs`, the stack (`StackOK`, `RetCell`,
 `Reserve`, `Owned`), the placement (`XInfixAt`), and the memory: the
 separation logic `pre`, `post` and the caller's frame are stated in
 (`SepProp`, `Satisfies` and `KMatches`, which tie it to Kraken's memory,
-`sepConj`, `Disjoint`, `CellDisjoint`, `union`, `emp`, `anyHeap`) and the
+`sepConj`, `Disjoint`, `CellDisjoint`, `union`, `emp`, `anyHeap`), the
 read-only bytes a slice's `pre` names (`pointsToBytesRO` by its
-equations, `pointsTo8RO`, `singletonRO`). The callee-saved
+equations, `pointsTo8RO`, `singletonRO`), and the read-write bytes of a
+slice the function writes (`pointsToBytes` by its equations, `pointsTo8`,
+`singleton`), with the `∃∗` and the `⌜⌝` of its `post` (`sepExists`,
+`pure`). The callee-saved
 registers are observed there, not in the contracts: with `r15` dropped
 from `SavedRegs` in a copy of Graken (X86WP's call rule, `afterCall_eq`,
 needs it, and was admitted with `sorry` for the test), the five theorems
@@ -404,17 +480,41 @@ The run fails, after writing the file, if:
   register read as that `int64_t`, the number of elements:
   `(regBits len t).toInt = ↑x.data.size`, which also says the length is
   not negative and below 2^63. Its pointer register is `pre`'s and `acc`'s;
+- the Goose source's line that goose-goose's first line names (`line N`)
+  is not exactly `fn f(p: T, ...)` with the header's parameter types, but
+  for a `u8` slice, `[:]1` in the header, which is `const u8[:]`, a slice
+  the function may only read, or `u8[:]`, one it may write: goose-goose's
+  header writes both alike, and this is the one line of Goose the audit
+  reads. A `void` function must write exactly one slice, which hiss
+  translates to a `Hiss.Res (Array UInt8)`, that slice after the call (hiss
+  returns each slice a function may write, after its result if it has
+  one); a function that writes a slice and returns a value, or writes two,
+  is not a shape the audit knows yet, nor a `void` function that writes
+  none;
 - `pre` and `post` are not exactly, in order, the bytes of each slice
-  argument, read-only, where its pointer register points (`rdi ↦ᵣ
-  Slice.bytes x.data`), the same pieces in both, or `acc` not exactly read
-  access to them (`RdOK rdi x.data.size`); with no slice they are `emp`,
-  `emp` and `True`. So a theorem assumes of memory only what its caller's
-  slices hold and gives the same bytes back, and writes none of them: a
-  read-only cell has no store rule, and `acc` grants no write. A piece more
+  argument where its pointer register points, or `acc` not exactly access
+  to them, all at the entry state's registers. A slice the function only
+  reads is read-only bytes, the same in both (`rdi ↦ᵣ Slice.bytes
+  x.data`), with read access (`RdOK rdi x.data.size`): a theorem assumes
+  of it only what its caller's slice holds, gives the same bytes back and
+  writes none of them, a read-only cell having no store rule. A slice it
+  writes is read-write bytes in `pre` (`rdi ↦ₛ Slice.bytes x.dst`), with
+  write access (`WrOK rdi x.dst.size`), and in `post` the elements hiss's
+  function gives for it, `∃∗ v, ⌜spec <the fields> = .ok v⌝ ∗ (rdi ↦ₛ
+  Slice.bytes v)`: where the call returns, the slice holds what hiss's
+  function succeeds with. A read-write cell is exclusive and read-only
+  cells are not (`CellDisjoint`), so a written slice's `pre` keeps its
+  bytes apart from every other slice's and from the caller's frame: the
+  contract covers the calls whose written slice overlaps no other
+  argument, which hiss's translation, each slice a value, needs. With no
+  slice, `pre`, `post` and `acc` are `emp`, `emp` and `True`. A piece more
   (`⌜x.data.size < 100⌝`, or a writable byte at the slice's address, which
-  no heap holds beside the read-only one: a `pre` no caller meets), fewer bytes,
-  another register, read-write bytes, `post` at the return state's
-  register or `emp`, a longer or writable `acc`: all fail;
+  no heap holds beside the read-only one: a `pre` no caller meets), fewer
+  bytes, another register or array, the slices in another order, read-only
+  bytes for a written slice or read-write ones for a read slice, `post` at
+  the return state's register, `emp`, unchanged or any bytes for a written
+  slice, a longer `acc`, write access to a read slice or only read access
+  to a written one: all fail;
 - `pre`, `args` or `acc` reads the entry state other than through the
   argument registers and `rsp`, so never `rax`, or names the
   specification: none may assume the result;
@@ -431,12 +531,16 @@ The run fails, after writing the file, if:
   function, and the source is its directory's, `text/<dir>/<dir>.goose`.
   For a function that can abort, whose translation is a `Hiss.Res` of the
   result type, `res` is `∃ v, <the function of the fields> = .ok v ∧` that
-  equation of `v`;
+  equation of `v`; for a `void` function, which writes a slice, exactly `∃
+  v, <the function of the fields> = .ok v`, that it succeeds, nothing of
+  `rax` (the slice's elements are `post`'s);
 - `ends` is not `False`, nor, for a function that can abort, exactly the
   panic outcome: its four conjuncts, in order, at a routine of the audit's
   list (`panicRoutines`: `gg_asm_division_by_zero`, for
-  `Hiss.Abort.divByZero`, printed in `statements.txt`) that a file of the
-  code's set calls (`asm_text_nasm_open`'s list). An `ends` outcome need
+  `Hiss.Abort.divByZero`, and `gg_asm_index_out_of_bounds`, for
+  `Hiss.Abort.outOfBounds`, goose-goose's C's routine for an index that is
+  not below its length, both printed in `statements.txt`) that a file of
+  the code's set calls (`asm_text_nasm_open`'s list). An `ends` outcome need
   not return, nor restore the callee-saved registers: a conjunct dropped,
   another abort or routine, an argument register named, a disjunct, all
   fail. A routine goes on the list by a reviewed change there; one that
@@ -459,7 +563,20 @@ address beside it; in `post`, `emp`, read-write bytes, the return state's
 `rdi`; in `acc`, dropped, one byte, write access instead, write access
 besides; in `args`, the length unsigned (`toNat`), the pointer register,
 a bound on the size besides; in `res`, a value written by hand; in the
-ghost, a pointer field beside the bytes.
+ghost, a pointer field beside the bytes (run again on the audit that knows
+a written slice: 18 of 18). And for a slice the function writes, beside
+one it reads, on `xor_into`'s contract (26 of 26): in `pre`, `dst`
+read-only, `src` read-write, the two swapped, `dst`'s bytes dropped, a fact
+on the ghost beside them (`⌜dst.size ≤ src.size⌝`, which would leave out the
+panic), `dst` at its length register, `src`'s elements at `dst`'s place; in
+`post`, `dst` given back unchanged, any bytes for `dst` (no link to hiss),
+`dst` at the return state's `rdi`, `src` given back read-write, `dst`
+read-only, hiss's function of the slices swapped; in `acc`, `dst` readable
+only, `src` writable, `src`'s access dropped, `dst` writable a byte
+further; in `args`, the length registers swapped, `dst`'s length unsigned;
+in `res`, `True`, an `rax` equation besides, hiss's function of the slices
+swapped; in `ends`, the division routine (which no file calls), another
+abort; in the source, `dst` declared `const`, `src` declared writable.
 
 `add3` is hand-written: it has no Goose source, so no specification, and
 its `res` is written by hand. It is on the audit's list of hand-written
@@ -471,9 +588,12 @@ afresh has another MANIFEST hash, and its instructions are printed); the
 content of a specification, shown by its body and hash; the slice
 convention (that goose passes a slice as `{ data, len }` in two
 registers, that hiss's `Array UInt8` is the elements, `Slice.bytes`'s
-order, and that `[:]1` is a `u8` slice: goose-goose's header gives the
-elements' width alone, and `i8` or `bool` elements would need hiss's type
-to say so); the narrow-args convention itself, an explicit assumption; the stack
+order, and that hiss returns a written slice's elements after the call;
+the source's line says `u8[:]` or `const u8[:]`, which the audit checks);
+that a written slice overlaps no other argument, the meaning of hiss's
+translation and what Goose's `distinct` would promise, which the source
+cannot say yet (`xor_into`'s aliasing note, above); the narrow-args
+convention itself, an explicit assumption; the stack
 reservation, bounded but not fixed; add3's `res`; the convention, on a
 Graken bump; and the list of panic routines, with what each stands for
 (that a routine prints the C's message and never returns is the C
@@ -490,10 +610,11 @@ memory, a Graken or hiss bump), run `./statements.sh`, review `git diff
 statements.txt`, in which every changed line of a type, a contract or the
 convention is a change of what is proved, and commit it with the change
 that made it. A kind of contract the checks do not know yet (a slice of
-wider elements, a slice the function writes, a pointer to a struct, a
-vector argument, a result in memory) fails a check by design: extend the
-check in `Statements.lean` in the same change, so that it is reviewed
-with it, as the `u8` slice was with `fnv1a`.
+wider elements, a function that writes a slice and returns a value or
+writes two, a pointer to a struct, a vector argument, a result in memory)
+fails a check by design: extend the check in `Statements.lean` in the same
+change, so that it is reviewed with it, as the `u8` slice was with
+`fnv1a` and the written one with `xor_into`.
 
 `text/regen.sh path/to/goose-goose.git@REF path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
@@ -526,8 +647,10 @@ translation emitted afresh changes its SHA-256 in `statements.txt`.
 
 ## A loop proof, as a template
 
-What `hash_rounds_meets_code` needed, for the loops after it, and what
-`fnv1a_meets_code` added for a loop over memory (the last part).
+What `hash_rounds_meets_code` needed, for the loops after it, what
+`fnv1a_meets_code` added for a loop over memory, and what
+`xor_into_meets_code` added for a loop that writes memory and can panic
+(the last two parts).
 
 **Which loops can be proved.** A specification is hiss's translation, and
 hiss 0.7.0+dev (and 0.7.3, the same) translates:
@@ -538,7 +661,9 @@ hiss 0.7.0+dev (and 0.7.3, the same) translates:
   in `Id.run do`, the loop's state a `let mut` and the binding `let i :=
   lo + _h0`, cast to its type. That `for` is `Std.Legacy.Range.forIn'`, a
   structural recursion on a fuel: its equations are there to use. These
-  loops can be proved now.
+  loops can be proved now. A body that can abort (an index, a division)
+  puts the `for` in `Res` instead of `Id`: the same `for`, a fold in `Res`
+  (the writing part, below).
 - `while` to Lean's `while`, `Lean.Loop.forIn`, a `partial` definition, and
   a recursive function (tail calls among them, which goose-goose makes a
   loop) to a `partial def`: the kernel sees neither's body, so nothing can
@@ -698,6 +823,94 @@ places (`debug.skipKernelTC` tells the two apart):
 reads the load and decodes its bytes (`44 0f b6 0c 17`); the new lemmas
 are GooseAsm's: `Slice.lean`, and the module's own specification, step,
 read and condition lemmas.
+
+### A loop that writes memory
+
+What `xor_into_meets_code` added, for loops that store into a slice and
+whose bounds check can panic.
+
+**The specification as a fold that can fail.** hiss's `for` over a range
+whose body can abort (`←` of `Hiss.get`, `Hiss.set`) is in `Res`, and does
+not make a plain fold. Show that the body, as Lean elaborates hiss's `do`
+block, is `ForInStep.yield <$>` of a step (`trip`: `simp only [trip,
+map_bind]` and `rfl`); then `Std.Legacy.Range.forIn_eq_forIn_range'` and
+`List.forIn_yield_eq_foldlM` make the loop a `List.foldlM` of the step in
+`Res` (`xor_into_eq`). The state after `i` trips is a plain function, by
+recursion on `i` (`done dst src i`, `Array.setIfInBounds` of byte `i`
+xored), and one trip is `Hiss.get`, `Hiss.get`, `Hiss.set` at hiss's index
+`0 + Int64.ofNat j`, which is `j` below `2 ^ 63` (`idx_toInt`): with
+`Hiss.get_of_bounds` and `Hiss.set_of_bounds`, a trip within both slices is
+`.ok (done (i + 1))` (`trip_ok`), and the one at `src`'s end is `.error
+.outOfBounds` (`trip_err`). The fold over the first `k` trips is `.ok (done
+k)` by induction (`foldlM_ok`, `List.range'_concat`, `List.foldlM_append`);
+splitting the range at `src.size` gives the abort, the error passing
+through the rest of the fold (`xor_into_short`); and `Hiss.rangeCount 0
+(Hiss.len a)` is the size, below `2 ^ 63` (`rangeCount_len`). So hiss's
+value is `done dst src dst.size` where `src` is as long as `dst` at least
+(`xor_into_ok`), and `.outOfBounds` where it is shorter.
+
+**The contract.** A slice the function writes is read-write bytes in
+`pre`, `rdi ↦ₛ Slice.bytes dst`, with write access in `acc`, `WrOK rdi
+dst.size` (read access comes with it, `RdOK.within_wr`); in `post`, at the
+entry's register, the elements hiss's function succeeds with, `∃∗ v,
+⌜xor_into dst src = .ok v⌝ ∗ (rdi ↦ₛ Slice.bytes v)`; `res` is the success,
+`∃ v, xor_into dst src = .ok v`. A slice it only reads is as `fnv1a`'s; two
+slices take four registers, in order. The panic outcome is `grid_cell`'s,
+at `gg_asm_index_out_of_bounds` for `.outOfBounds`, the reservation 16.
+The audit checks exactly this shape, reading which slice is written from
+the Goose source's line.
+
+**The invariant's memory.** The cuts after the entry state `dst` after `i`
+trips at the cut's own `rdi` and `src` at its `rdx`, `(s.rdi ↦ₛ
+Slice.bytes (done dst src i)) ∗ (s.rdx ↦ᵣ Slice.bytes src)`, with `s.rdi =
+t.rdi` and `s.rdx = t.rdx` among the facts, and the trips' bounds `i <
+dst.size` and `i ≤ src.size` (every trip so far passed its check). The
+stack's alignment and its 16 bytes' write access, for the panic path's
+call, are kept in every cut. The return's cut holds `done dst src
+dst.size` and `dst.size ≤ src.size`, which `xor_into_ok` makes hiss's
+value; the return's outcome puts it in `post`'s `∃∗`
+(`Entails.sepExists_right`, `Entails.pure_right`).
+
+**The check before the load.** `xrun` steps `cmp r8, rcx` and `jae`, and
+stops at the load of `src[i]`: its side condition `i + 1 ≤ src.size` comes
+from the check just taken, which `xrun` holds only as the branch's
+condition, `r8 <u rcx` (the trace, `set_option trace.X86WP.xstep true`,
+shows the side goal not closed). Name it (`rename_i`), make it `i <
+src.size` (`BitVec.ult_iff_lt`, `BitVec.lt_def`, the length register as a
+number), and `xrun` again: `MemRd.of_bytesRO_in` picks `src`'s bytes out of
+the two, the offset solved to `r8`.
+
+**The store.** `xor [rdi+r8], r9b` is X86WP's `wpS_xor` on a memory
+destination: `MemRd.of_bytes_in` reads `dst`'s byte at offset `r8` of the
+read-write bytes, `MemWr.of_bytes_in` writes the result back (both
+`@[xside]` lemmas of `X86WP.Rules.Window`), the accesses from `WrOK rdi
+dst.size` (`RdOK.within_wr`, `WrOK.within`). After it the memory is `rdi ↦ₛ
+replaceWindow bytes i 1 (bytesW .W8 (b ^^^ s))` moved to the front of the
+rest: `bytes_trip` (`byte_at`, and `bytes_set`, a one-byte
+`replaceWindow` as `Array.setIfInBounds`) makes it `Slice.bytes (done dst
+src (i + 1))`. Rewrite it into the state before `xcut`, as `fnv1a` rewrites
+`rax`, and `xsep hm` puts the pieces back in the cut's order.
+
+**The panic.** Where the check fails, `i = src.size < dst.size`: `xrun`
+follows `jae` into `.Lbounds` and steps `sub rsp, 8`; the `call` is
+`grid_cell`'s exit (`wpS_call_endH`, the 16 bytes split by `region16`, the
+frame's other pieces absorbed into `anyHeap`), and hiss's function is
+`.outOfBounds` (`xor_into_short`).
+
+**No lemma was added to Graken or X86WP**, and the kernel took no time: the
+module builds in seconds. The new lemmas are GooseAsm's: the module's
+specification, byte, store and condition lemmas.
+
+**Next shapes.** A function that writes a slice and returns a value, or
+writes two: hiss returns a tuple, the result first and then each written
+slice, so `post`'s `∃∗` would take the tuple's parts and `res` its first;
+the audit refuses both until such a proof extends it. A slice of wider
+elements: `Slice.bytes` of their little-endian bytes, stores of `w.bytes`
+bytes. Calls on overlapping slices are outside both hiss's translation
+and the contract: `distinct` in the source, once goose, hiss and
+goose-goose take it, would make the separation a promise every Goose call
+keeps, and a theorem about such calls would need a specification that
+reads memory as the loop goes.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.
