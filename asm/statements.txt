@@ -674,16 +674,16 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.Fnv1a.code k →
         X86WP.Mech.Contract.Meets GooseAsm.Fnv1a.fnvC 0 (Kraken.Labels.label! "gg_fnv1a_1")
-  code: GooseAsm.Fnv1a.code := GooseAsm.Fnv1a.text.fn.fnv1a, read by asm_text_nasm from text/fnv1a/MANIFEST, sha256 7b1dfcbc3e50805bf12b65c199310b81d9079ffe27fb92386df81adc3c881a8a
-    d34a3249da5596bf4b57d8bddac4ce72e3f3025736258897fa1fe88a77b3af73  fnv1a.asm
+  code: GooseAsm.Fnv1a.code := GooseAsm.Fnv1a.text.fn.fnv1a, read by asm_text_nasm from text/fnv1a/MANIFEST, sha256 bd1ca2bd6068c215787018ad1c397b6d4fc63d31e7a5a96da294a78f8e42afe7
+    4558031b0b9ff897b9035be0a1bf60f65b59d49ae2d527b39f69bba6181f9dcf  fnv1a.asm
     ⸨prog|
       gg_fnv1a_1:
       movq $-3750763034362895579, %rax
       xorl %edx, %edx
+      movq $1099511628211, %r8
       testq %rsi, %rsi
       jle gg_fnv1a_1.L3
       gg_fnv1a_1.L1:
-      movq $1099511628211, %r8
       movzbl (%rdi, %rdx), %r9d
       xorq %r9, %rax
       imulq %r8, %rax

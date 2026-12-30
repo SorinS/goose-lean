@@ -5,10 +5,10 @@ gg_fnv1a_1:
 %line 7+0 asm/text/fnv1a/fnv1a.goose
 	mov	rax, -3750763034362895579
 	xor	edx, edx
+	mov	r8, 1099511628211
 	test	rsi, rsi
 	jle	.L3
 .L1:
-	mov	r8, 1099511628211
 	movzx	r9d, byte [rdi+rdx]
 	xor	rax, r9
 	imul	rax, r8

@@ -17,18 +17,20 @@ open Kraken.X64.Parser
 from the offset basis: a loop that reads each byte of its argument's memory once. Two tools read that
 same file:
 
-- goose-goose's assembly backend (B2.5, with `--all`: its loop rule keeps a loop over memory in C)
+- goose-goose's assembly backend (B2.6, with `--all`: its loop rule keeps a loop over memory in C)
   compiled it to `text/fnv1a/fnv1a.asm`. The slice arrives as goose's C passes a `gg_slice { void
   *data; int64_t len; }`, the pointer in `rdi` and the length in `rsi`; the loop counts an index up in
-  `rdx`, rotated, its test at the bottom and a copy before it, both signed, as the C's `int64_t` is:
+  `rdx`, rotated, its test at the bottom and a copy before it, both signed, as the C's `int64_t` is.
+  The FNV prime, a 64-bit constant no immediate holds, is loaded into `r8` once, before the loop (B2.6
+  hoists a loop's wide constants into registers):
 
   ```
   gg_fnv1a_1:  mov rax, -3750763034362895579    ; h = the offset basis, 0xcbf29ce484222325
                   xor edx, edx                     ; i = 0
+                  mov r8, 1099511628211            ; the FNV prime, 0x100000001b3, for every trip
                   test rsi, rsi                    ; no byte at all for a length of 0
                   jle .L3
-  .L1:            mov r8, 1099511628211            ; the FNV prime, 0x100000001b3
-                  movzx r9d, byte [rdi+rdx]        ; b = data[i]
+  .L1:            movzx r9d, byte [rdi+rdx]        ; b = data[i]
                   xor rax, r9                      ; h ^ b
                   imul rax, r8                     ; (h ^ b) * PRIME
                   add rdx, 1                       ; one byte fewer to go
@@ -54,15 +56,16 @@ shape exactly (`checkArgs`, `checkMemory` in `Statements.lean`).
 **The proof** cuts the loop at its head, a cut for each number of trips done (`Cut.loop i` at
 `gg_fnv1a_1.L1`), as `hash_rounds` does, and also at the return (`Cut.done` at
 `gg_fnv1a_1.L3`). At `.loop i`: `i < size`, `rdx` is `i` as a number, `rax` is `prefixHash data i`,
-`rsi` the length, `rdi` the entry's pointer, and what the entry gave (`rsp`, the callee-saved
-registers, the direction flag) kept; the memory is the slice's bytes at `rdi`; the measure the trips to
-go. In a trip, `movzx` reads byte `i`: X86WP's `MemRd.of_bytesRO_in` (`X86WP.Rules.Window`, an
+`r8` the prime, `rsi` the length, `rdi` the entry's pointer, and what the entry gave (`rsp`, the
+callee-saved registers, the direction flag) kept; the memory is the slice's bytes at `rdi`; the measure
+the trips to go. The entry puts the prime in `r8`, and no trip writes it, so each trip's `imul` reads
+the prime from the cut. In a trip, `movzx` reads byte `i`: X86WP's `MemRd.of_bytesRO_in` (`X86WP.Rules.Window`, an
 `@[xside]` lemma `xrun` tries by itself once imported) finds it in the read-only bytes, at offset
 `rdx`, with `i + 1 ≤ length` from the cut's facts (`hlen` puts the bytes' length in the context for
 `omega`), and the value is `wordOfBytes .W8` of the one byte there, element `i` (`byte_at`).
 
-Two cares of the kernel: the trip's new `rax`, `(h ^ b) * 1099511628211`, is rewritten to its spec
-form `prefixHash data (i + 1)` (`hstep`) before `xcut`, and the return is a cut of its own. Without
+Two cares of the kernel: the trip's new `rax`, `(h ^ b) * r8`, `r8` the prime, is rewritten to its
+spec form `prefixHash data (i + 1)` (`hstep`) before `xcut`, and the return is a cut of its own. Without
 them the elaborator took a second over the loop region and Lean's kernel, checking it, minutes and
 gigabytes (with `debug.skipKernelTC` the proof checked at once): at `xcut`, whose `dsimp` restates the
 cut's facts of the record after the trip as facts of its fields, and at a `ret` stepped straight
@@ -80,7 +83,7 @@ namespace GooseAsm.Fnv1a
 -- parser, which must agree; pinned by its SHA-256 and checked against the allowed instruction forms.
 -- Its `%line` line is an empty line to the reader.
 
-asm_text_nasm text from "../text/fnv1a/MANIFEST" sha256 "7b1dfcbc3e50805bf12b65c199310b81d9079ffe27fb92386df81adc3c881a8a" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/fnv1a/MANIFEST" sha256 "bd1ca2bd6068c215787018ad1c397b6d4fc63d31e7a5a96da294a78f8e42afe7" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof is about: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.fnv1a
@@ -200,8 +203,9 @@ theorem jl_taken {d r : BitVec 64} {i n : Nat} (hd : d.toNat = i) (hr : r.toInt 
 inductive Cut | entry | loop (i : Nat) | done
 
 /-- The cut table. At `.loop i`: `i` trips done and one at least to go, the index `i` in `rdx`, the
-hash of the first `i` bytes in `rax`, the length in `rsi`, the slice's bytes at the entry's `rdi`, the
-rest as the entry left it; the measure is the trips to go. At `.done`: hiss's value in `rax`. -/
+hash of the first `i` bytes in `rax`, the prime in `r8`, the length in `rsi`, the slice's bytes at the
+entry's `rdi`, the rest as the entry left it; the measure is the trips to go. At `.done`: hiss's value
+in `rax`. -/
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
   lab | .entry => "gg_fnv1a_1" | .loop _ => "gg_fnv1a_1.L1" | .done => "gg_fnv1a_1.L3"
   pre
@@ -210,7 +214,7 @@ def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut wher
     | .loop i => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         s.regs.rdi = t.regs.rdi ∧ s.regs.rsi.toBitVec.toInt = x.data.size ∧
         i < x.data.size ∧ s.regs.rdx.toBitVec.toNat = i ∧
-        s.regs.rax.toBitVec = (prefixHash x.data i).toBitVec ∧
+        s.regs.rax.toBitVec = (prefixHash x.data i).toBitVec ∧ s.regs.r8.toBitVec = 1099511628211#64 ∧
         RdOK s.regs.rdi.toBitVec x.data.size ∧ RdOK s.regs.rsp.toBitVec 8
     | .done => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         s.regs.rdi = t.regs.rdi ∧ s.regs.rax.toBitVec = (Spec.Fnv1a.fnv1a x.data).toBitVec ∧
@@ -266,7 +270,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
     rename_i hne
     rw [jle_taken hsi, decide_eq_false_iff_not] at hne
     xcut (.loop 0)
-    · refine ⟨hsp, hsaved, hdf, hkept, hdi, hsi, by omega, trivial, ?_, hrd, hrs⟩
+    · refine ⟨hsp, hsaved, hdf, hkept, hdi, hsi, by omega, trivial, ?_, trivial, hrd, hrs⟩
       show 14695981039346656037#64 = (prefixHash x.data 0).toBitVec
       rw [prefixHash_zero]
       rfl
@@ -282,16 +286,17 @@ theorem r_loop {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : I
     (cuts x R ra t).Region (fnvC.Outcome 0 x R ra t) (.loop i) := by
   have hk : XInfixAt blocks.code k := blocks.code_eq ▸ hk
   xenter hk
-  obtain ⟨hsp, hsaved, hdf, hkept, hdi, hsi, hi, hdx, hax, hrd, hrs⟩ := hpre
+  obtain ⟨hsp, hsaved, hdf, hkept, hdi, hsi, hi, hdx, hax, hr8, hrd, hrs⟩ := hpre
   -- for `omega`, in the read's side condition `i + 1 ≤ (Slice.bytes x.data).length`
   have hlen : (Slice.bytes x.data).length = x.data.size := Slice.length_bytes x.data
   have hn := (len_toNat hsi).2
-  -- the trip's new `rax`, as the code computes it, is hiss's state after `i + 1` trips; rewritten into
-  -- the state before `xcut`, so that the kernel never unfolds the product by the prime
+  -- the trip's new `rax`, as the code computes it, the product by `r8`, which holds the prime, is hiss's
+  -- state after `i + 1` trips; rewritten into the state before `xcut`, so that the kernel never unfolds
+  -- the product by the prime
   have hstep : (s.regs.rax.toBitVec ^^^ BitVec.setWidth 64 (BitVec.setWidth 32
       (wordOfBytes Width.W8 (List.take 1 (List.drop s.regs.rdx.toBitVec.toNat (Slice.bytes x.data)))))) *
-        1099511628211#64 = (prefixHash x.data (i + 1)).toBitVec := by
-    rw [prefixHash_succ _ _ hi, step_toBitVec, hax, hdx, byte_at _ _ hi,
+        s.regs.r8.toBitVec = (prefixHash x.data (i + 1)).toBitVec := by
+    rw [prefixHash_succ _ _ hi, step_toBitVec, hax, hdx, hr8, byte_at _ _ hi,
       BitVec.setWidth_setWidth (by decide)]
   xrun hk
   · -- a trip left: back to the head with `i + 1` done
@@ -299,7 +304,7 @@ theorem r_loop {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : I
     rw [jl_taken hdx hsi hi, decide_eq_true_iff] at hlt
     rw [hstep]
     xcut (.loop (i + 1))
-    · refine ⟨hsp, hsaved, hdf, hkept, hdi, hsi, hlt, ?_, rfl, hrd, hrs⟩
+    · refine ⟨hsp, hsaved, hdf, hkept, hdi, hsi, hlt, ?_, rfl, hr8, hrd, hrs⟩
       show (s.regs.rdx.toBitVec + 1#64).toNat = i + 1
       rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
     · exact hm
