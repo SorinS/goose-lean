@@ -46,8 +46,8 @@ each tool that needs it:
    function's symbol, so that neither the assembler nor the linker is
    trusted.
 
-nasm encodes every line of the seventeen files as written (the eleven the
-theorems are about, and the other six of `text/chacha20`): Doppio's decoder,
+nasm encodes every line of the seventeen files as written (the twelve the
+theorems are about, and the other five of `text/chacha20`): Doppio's decoder,
 as the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at
 its default optimization and at `-O0`, back as the instruction the reader
 gives, and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
@@ -310,6 +310,36 @@ requires the call to land on the panic routine's symbol.
   the code, as hiss's function, reads all four words before it writes any,
   and writes them in the source's order, so the later write wins in both.
   The proof is one region (the template's array part, below).
+- `GooseAsm/ChachaBlock.lean`: ChaCha20's block function, the function B2.5
+  ships by default with its loop in assembly (whole program C+asm as fast as C
+  alone, B2.5's milestone): `chacha_block(state: u32[16]&, out: u32[16]&)`,
+  ten double rounds of a copy of the state, then each word of out the round's
+  word plus the state's. `text/chacha20/chacha_block.asm` is 175 instructions:
+  six `push`es and `sub rsp, 56`, a 104-byte frame; the two pointers to slots;
+  the sixteen words into fifteen registers and a slot (word 11); the trip
+  count 10 in a slot; at `.L1` the double round (eight quarter rounds of
+  twelve instructions, word 2 spilled to a slot, word 11 shuttled through
+  `r8`), `dec qword [rsp+16]`, `jne .L1`; then sixteen loads of the state
+  through its slot pointer, adds and stores to out; at `.Lret`, `add rsp, 56`,
+  six `pop`s, `ret`. hiss translates it to `chacha_block state out : Hiss.Res
+  (Array UInt32 × Array UInt32)`: both references returned, `state` unchanged
+  (hiss returns every `&` parameter). `chacha_block_ok`: for sixteen words
+  each, hiss's value is `(state, fin (Nat.repeat dr 10 state) state out 16)`,
+  `dr` a double round, eight of `QuarterRound`'s `after`, `fin` the final
+  loop's out. `chacha_block_meets_code`, with no precondition: the code
+  returns, the state as it was and out hiss's words. Its contract is the
+  audit's shape for two arrays by reference (below): `pre` both arrays'
+  bytes read-write at `rdi` and `rsi`, `args` sixteen words each, `acc` both
+  writable, `post` each array's part of hiss's value, `∃∗ v, ⌜chacha_block
+  state out = .ok v⌝ ∗ (rdi ↦ₛ Words.bytes v.1)` and the same with `rsi` and
+  `v.2`, `res` the success, `ends` `False` (no panic: the indices are
+  constants), the reservation 104. The proof's three regions are the
+  template's frame part (below); the module builds in about 50 seconds on an
+  idle machine, the loop's region most of it (`maxHeartbeats` 4,000,000).
+- `GooseAsm/Gen.lean`: `xgen p`, a tactic: in a `wpS` goal, every register the
+  code computed becomes a fresh variable `p_<reg>` with its equation, so that
+  a long run of instructions can be stepped in pieces (`xstep n`) over small
+  terms.
 - `GooseAsm/Words.lean`: `Words.bytes`, the elements of an array of `u32` as
   the little-endian bytes of each word (`Words.word`, four `extractLsb'`s), and
   the 32-bit load (`word_at`, element `i` at offset `4 * i`) and store
@@ -385,10 +415,11 @@ requires the call to land on the panic routine's symbol.
   (until B2.5 each file held `gg_function_1`, and nasm's `--prefix <name>_`
   told them apart). The linker keeps only the archive members a program
   calls, and the byte check wants every file of a MANIFEST in the program, so
-  `main.goose` calls `text/chacha20`'s other six files too, unproved: the B1
-  steps on a million random inputs, and `chacha_block`, ChaCha20's block
-  function as B2.5 ships it, on RFC 8439's block of section 2.3.2 and on a
-  million random states and outs, against Goose's own code. For
+  `main.goose` calls `text/chacha20`'s B1 steps too, which no theorem is
+  about, on a million random inputs against Goose's own. `chacha_block`,
+  ChaCha20's block function as B2.5 ships it, on RFC 8439's block of section
+  2.3.2 and on a million random states and outs, against Goose's own code;
+  the state must come back as it was. For
   `quarter_round`, a million random states, each index below 16 fifteen
   times in sixteen (so two of them are often equal), else -1, 16, 17 to
   1040 or any `i64`: with every index in bounds, the file and Goose's own
@@ -450,8 +481,8 @@ requires the call to land on the panic routine's symbol.
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the eleven),
-with everything they depend on (9,525 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the twelve),
+with everything they depend on (9,724 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -552,12 +583,12 @@ The run fails, after writing the file, if:
   reads; and for a reference to an array of `u32`, `&<B>` in the header,
   which is `u32[N]&` with `4N = B`, an array the function may write (`const
   u32[N]&`, another element type or another length fail). A `void` function
-  must write exactly one slice or array, which hiss translates to a
-  `Hiss.Res` of its elements after the call, `Array UInt8` or `Array
-  UInt32` (hiss returns each slice or reference a function may write, after
-  its result if it has one); a function that writes and returns a value, or
-  writes two, is not a shape the audit knows yet, nor a `void` function that
-  writes none;
+  must write slices or arrays, which hiss translates to a `Hiss.Res` of their
+  elements after the call, `Array UInt8` or `Array UInt32`, or for several the
+  tuple of them in order (`Array UInt32 × Array UInt32`: hiss returns each
+  slice or reference a function may write, after its result if it has one); a
+  function that writes and returns a value is not a shape the audit knows
+  yet, nor a `void` function that writes none;
 - `pre` and `post` are not exactly, in order, the bytes of each slice
   argument where its pointer register points, or `acc` not exactly access
   to them, all at the entry state's registers (each slice's or array's, in
@@ -570,7 +601,9 @@ The run fails, after writing the file, if:
   write access (`WrOK rdi x.dst.size`), and in `post` the elements hiss's
   function gives for it, `∃∗ v, ⌜spec <the fields> = .ok v⌝ ∗ (rdi ↦ₛ
   Slice.bytes v)`: where the call returns, the slice holds what hiss's
-  function succeeds with. An array of `N` `u32`s by reference is the same as
+  function succeeds with; of a function that writes several, each its own
+  piece with its part of hiss's tuple (`v.1`, `v.2`). An array of `N` `u32`s
+  by reference is the same as
   a written slice with its words' little-endian bytes, `rdi ↦ₛ Words.bytes
   x.x`, and write access to its `4N` bytes, a numeral (`WrOK rdi 64` for
   `u32[16]&`). A read-write cell is exclusive and read-only cells are not
@@ -661,7 +694,15 @@ swapped, an index's low half only, a bound on an index besides; in `res`,
 division routine, another abort; in the ghost, a pointer field beside the
 state; in the source, the state declared `const u32[16]&`, `u32[15]&`, or
 `u32[16]` by value. `fnv1a`'s 18 and `xor_into`'s 26, run again on the audit
-that knows arrays: 44 of 44.
+that knows arrays: 44 of 44. And for two arrays a function writes, on
+`chacha_block`'s contract (17 of 17): in `post`, one `∃∗` for both, the two
+parts swapped, out given the state's part, the state given back as it came
+(not hiss's part), out's piece dropped, hiss's function of the arrays
+swapped; in `pre`, the state read-only, the two swapped, out at the state's
+register; in `acc`, the state's access dropped, the state readable only; in
+`args`, out's length dropped, 15; in `res`, `True`, the arrays swapped; in the
+source, the state declared `const u32[16]&`, out `u32[8]&`. The earlier 76,
+run again on this audit: 76 of 76.
 
 `add3` is hand-written: it has no Goose source, so no specification, and
 its `res` is written by hand. It is on the audit's list of hand-written
@@ -743,8 +784,9 @@ translation emitted afresh changes its SHA-256 in `statements.txt`.
 What `hash_rounds_meets_code` needed, for the loops after it, what
 `fnv1a_meets_code` added for a loop over memory, what
 `xor_into_meets_code` added for a loop that writes memory and can panic,
-and what `quarter_round_meets_code` added for an array by reference with a
-bounds check per index (the last three parts).
+what `quarter_round_meets_code` added for an array by reference with a
+bounds check per index, and what `chacha_block_meets_code` added for a loop with
+a stack frame and a long body (the last four parts).
 
 **Which loops can be proved.** A specification is hiss's translation, and
 hiss 0.7.0+dev (and 0.7.3, the same) translates:
@@ -1075,6 +1117,77 @@ MANIFEST in the program: a source whose MANIFEST holds files no theorem is
 about (`text/chacha20`'s steps and `chacha_block`) has `main.goose` call
 each of them too, against Goose's own code, or the check fails with `no
 symbol`.
+
+### A loop with a stack frame and a long body
+
+What `chacha_block_meets_code` added: a function that saves callee-saved
+registers, keeps values in stack slots, and runs a body of a hundred
+instructions per trip.
+
+**The specification.** Each of hiss's loops is the template's fold in `Res`:
+the double round's body is eight `quarter_round`s bound in `Res` (`dround`),
+`.ok (dr x)` on sixteen words by `QuarterRound.quarter_round_ok` at literal
+indices (`qr_lit`); the final loop's trip is a `get`, a `get` and a `set`
+(`trip2`), its value `fin` by induction. hiss's literal trip counts are
+`OfNat` literals, `Hiss.rangeCount 0 10`, which `rangeCount_lit` makes 10.
+Never close `Nat.repeat dr (i + 1) s = dr (Nat.repeat dr i s)` by `rfl`: the
+elaborator unfolds `dr` instead, and runs out of heartbeats; `simp only
+[Nat.repeat]` rewrites by the equation.
+
+**The frame.** The entry's reservation (104 bytes) is `memRegion (rsp - 104)
+104`; `frame13` cuts it into thirteen 8-byte cells, and twelve `bv_omega`
+rewrites put their addresses in the form X86WP's normaliser gives the pushes'
+and slots' addresses (`rsp - 8`, `rsp - 88`). `xrun` then steps the six
+`push`es (each a 64-bit store into its cell), the slot stores, and the 32-bit
+store of word 11 into an 8-byte cell (split into the word and a 4-byte
+region). The cells after the entry are stated at offsets of the cut's own
+`rsp` (`s.rsp + 16 ↦₆₄ 10 - i`, the saved registers at `s.rsp + 56` up), with
+`s.rsp = t.rsp - 104` among the facts, as fnv1a states its slice at the cut's
+own `rdi`: an address of the entry's `rsp` is not the code's `rsp + 40`, and
+`xrun` stops at the first slot access. A slot the body writes with 32 bits
+(the spill of word 2) is `memRegion (s.rsp + 40) 8` at the head; at the back
+edge, `split8` cuts the target into the two halves, and `xsep` weakens the
+written half (`↦₃₂`) to its region. `.done` holds the junk slots as regions
+and the saved registers as cells; the region pops them, so `SavedRegs` holds
+by projection, and the return cell's read needs `RdOK (s.rsp + 104) 8`, stated
+from the entry's `RdOK t.rsp 8`, carried in every cut.
+
+**A long body.** X86WP's `xstep` normalises the whole goal after every step:
+over a hundred instructions the registers' terms grow and each step costs
+more (a run of the whole body did not finish in 13 minutes). So step a
+quarter round at a time (`xstep 13`, the label counting as a step, then `xstep
+12`), and make the registers it computed variables (`xgen q1`, `GooseAsm.Gen`):
+`q1_rdx` with `hq1_rdx : BitVec.setWidth 64 <value> = q1_rdx`. From each
+equation derive at once the small fact the invariant needs, the variable's low
+half as hiss's word (`low32`, the input facts, `qr_code`), and clear the
+equation. The column round's facts name `qr` of the head's words, the
+diagonal round's `qr` of the column round's parts; `dr_words` gives the
+sixteen words of `dr` in the same form, so each word goal at the back edge is
+`rw [hN, e0]; exact f5a`. A spilled value is re-expressed as the variable's low
+half in the goal (`rw [low32 hq3_r8]`) before the next run, so its reload
+names the variable. The whole body steps in seconds this way; the back edge's
+`xcut` takes no time.
+
+**Stores into an array, many of them.** X86WP's normal form for the length of
+a `replaceWindow` (`length_replaceWindow`) repeats the inner list's length, so
+sixteen nested stores into `Words.bytes out`, whose length is no numeral,
+doubled the term sixteen times (the run took minutes and gigabytes). After each
+store, rewrite the bytes into `Words.bytes` of the array with that word set
+(`bytes_set_off`, at the literal offset `4 * i`), and give the side solver the
+array's length (`attribute [local xnorm] Words.length_bytes
+Array.size_setIfInBounds`): every store then meets a list of length `4 *
+out.size`. At `.Lret`, `simp only [← add32_mk]` and the double round's words
+(`← e0` ...) turn the stored words into `fin`'s.
+
+**Two cares of the unifier.** `Entails.sepExists_right _` left the witness to
+unification, which met `fin ... =?= ?v.2` and unfolded `fin` over ten double
+rounds: give the witness, and `generalize` `fin ...` into an opaque `F` before
+the outcome's entailments (`block_ret`).
+
+**No lemma was added to Graken or X86WP.** The new pieces are GooseAsm's:
+`Gen.lean` (`xgen`) and the module's lemmas. Lean's elaborator needs
+`maxHeartbeats` 4,000,000 for the loop's region; the module builds in about 50
+seconds on an idle machine.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.
