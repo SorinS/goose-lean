@@ -86,7 +86,8 @@ jobs:
       # proved function in t decode to the instructions its theorem is about,
       # every call outside its file lands on its symbol (statements.txt names
       # the MANIFESTs and their pins). Then copies of t with one byte of a
-      # proved function changed, one call pointed elsewhere and one jump made
-      # short must each fail it, at their line.
+      # proved function changed, one call pointed elsewhere, one jump made
+      # short and one memory read's address changed must each fail it, at
+      # their line.
       - name: The bytes of every proved function in t are its theorem's (byte check, A5)
         run: bash bytecheck.sh --corrupt ./t

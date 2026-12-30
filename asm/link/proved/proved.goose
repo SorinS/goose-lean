@@ -20,3 +20,7 @@ extern fn grid_cell_gg_function_1(i: u32, width: u32, base: i64) -> u32;
 // GooseAsm/GridCellAt.lean: rax = grid_cell_at(i, width, origin), grid_cell
 // inlined into it; a zero width enters the same panic routine.
 extern fn grid_cell_gg_function_2(i: u32, width: u32, origin: u32, base: i64) -> u32;
+// GooseAsm/Fnv1a.lean: rax = fnv1a(data), a loop over the slice's bytes, which
+// it only reads. goose passes the slice to C as a { data, len } struct, which
+// System V passes in rdi and rsi, as goose-goose's C passes its gg_slice.
+extern fn fnv1a_gg_function_1(data: const u8[:], base: i64) -> u64;

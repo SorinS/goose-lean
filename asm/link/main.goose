@@ -50,6 +50,13 @@ fn grid_cell_at(i: u32, width: u32, origin: u32) -> u32 {
     return grid_cell(i, width) + origin;
 }
 
+// text/fnv1a/fnv1a.goose's function.
+fn fnv1a(data: const u8[:]) -> u64 {
+    var h: u64 = 0xcbf29ce484222325;
+    for b in data { h = (h ^ b) * 0x100000001b3; }
+    return h;
+}
+
 // The zero divisor's path: nothing printed first, and nothing after but a
 // return that must not happen.
 fn divide_by_zero(which: const u8[:]) {
@@ -145,5 +152,26 @@ fn main() {
           "; 1000000 random inputs, ", gbad, " differ");
     print("grid_cell_at: ", proved::grid_cell_gg_function_2(10, 3, 0x00020005, 0),
           "; 1000000 random inputs, ", gatbad, " differ");
-    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 || hbad != 0 || gbad != 0 || gatbad != 0 { exit(1); }
+    // fnv1a: slices of a buffer of random bytes, up to 1,023 bytes long from
+    // any offset, empty every sixteenth time; a few bytes of the buffer
+    // change at each turn
+    var buf: u8[2048] = [0; 2048];
+    for j in 0..2048 {
+        x = x ^ (x << 13); x = x ^ (x >> 7); x = x ^ (x << 17);
+        buf[j] = (x >> 24) as! u8;
+    }
+    var fbad = 0;
+    var fbytes: i64 = 0;
+    for i in 1000000 {
+        x = x ^ (x << 13); x = x ^ (x >> 7); x = x ^ (x << 17);
+        buf[(x >> 40) & 2047] = (x >> 8) as! u8;
+        let n = if i % 16 == 0 { 0 } else { (x & 1023) as! i64 };
+        let at = ((x >> 12) & 1023) as! i64;
+        let s = buf[at..at + n];
+        if proved::fnv1a_gg_function_1(s, 0) != fnv1a(s) { fbad++; }
+        fbytes += n;
+    }
+    print("fnv1a: ", proved::fnv1a_gg_function_1("hello", 0), " ", proved::fnv1a_gg_function_1("", 0),
+          "; 1000000 random slices (", fbytes, " bytes), ", fbad, " differ");
+    if bad != 0 || qbad != 0 || wbad != 0 || cbad != 0 || abad != 0 || hbad != 0 || gbad != 0 || gatbad != 0 || fbad != 0 { exit(1); }
 }

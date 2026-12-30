@@ -8,7 +8,9 @@ line each patch must be blamed on is found in the NASM file by its text:
 
   - one byte of a proved function: qr_step.asm's `rol eax, 16` (c1 c0 10) rotates by 17;
   - one call pointed elsewhere: grid_cell.asm's `call gg_asm_division_by_zero` calls grid_cell_at's entry;
-  - one jump inside a file: hash_rounds.asm's `jne .L1` falls one byte short of its label.
+  - one jump inside a file: hash_rounds.asm's `jne .L1` falls one byte short of its label;
+  - one memory read: fnv1a.asm's `movzx r9d, byte [rdi+rdx]` (44 0f b6 0c 17) reads [rdi+rdx*2], its SIB
+    byte's scale changed.
 
 For each, CHECK COPY ARG... must exit with 1 and print a FAIL line that names that file's line. Exits with 1
 if one does not.
@@ -96,6 +98,13 @@ def main():
         sys.exit("hash_rounds: no add rdi, -1; jne (48 83 c7 ff 75) in its first 64 bytes")
     cases.append(("one jump inside a file: hash_rounds.asm's jne .L1 one byte short", {i + 5: (data[i + 5] - 1) % 256},
                   "hash_rounds/hash_rounds.asm", line_of(f"{text}/hash_rounds/hash_rounds.asm", r"\s*jne\s+\.L1")))
+
+    a = sym("fnv1a_gg_function_1")
+    i = data.find(b"\x44\x0f\xb6\x0c\x17", offset(a), offset(a) + 64)
+    if i < 0:
+        sys.exit("fnv1a: no movzx r9d, byte [rdi+rdx] (44 0f b6 0c 17) in its first 64 bytes")
+    cases.append(("one memory read: fnv1a.asm's movzx r9d, byte [rdi+rdx] reads [rdi+rdx*2]", {i + 4: 0x57},
+                  "fnv1a/fnv1a.asm", line_of(f"{text}/fnv1a/fnv1a.asm", r"\s*movzx\s+r9d, byte \[rdi\+rdx\]")))
 
     status = 0
     with tempfile.TemporaryDirectory() as tmp:
