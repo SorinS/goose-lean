@@ -27,19 +27,20 @@ The checks fail the run, after the file is written: the shape of the type (one h
 placement), the axioms, the files the code was read from, the specification's link to the same
 source (and the source's own line declaring the function, which says which slices it may write), and
 every field of the contract: `args` assumes one register per argument as System V passes it (two for
-a slice, its pointer and its length) and nothing more; `pre`, `args` and `acc` read neither the
-result register nor the specification, so none assumes the result, and every piece of `pre` and
-`acc` reads the entry state, so neither assumes anything of the arguments alone; `pre` and `post`
-are exactly the bytes of the slice arguments where their pointers point, and `acc` exactly access to
+a slice, its pointer and its length; for a reference to an array `u32[N]&`, its pointer, and the
+length `N` its type gives it) and nothing more; `pre`, `args` and `acc` read neither the result
+register nor the specification, so none assumes the result, and every piece of `pre` and `acc` reads
+the entry state, so neither assumes anything of the arguments alone; `pre` and `post` are exactly
+the bytes of the slice and array arguments where their pointers point, and `acc` exactly access to
 those bytes: read-only bytes and read access for a slice the function only reads, so a theorem
 assumes of it only what its caller's slice holds and writes none of it, and read-write bytes and
-write access for a slice it writes (`u8[:]`), whose bytes in `post` are the elements hiss's function
-gives for it; `res` is hiss's function of the arguments in at least the result type's bits of `rax`
-(for a function that can abort, a `Hiss.Res`, the value it succeeds with; for a `void` function that
-writes a slice, that it succeeds); and `ends` is `False`, no outcome but the return, or, for a
-function that can abort, exactly the panic: hiss's function is the abort a panic routine of the
-audit's list stands for, and control is at that routine's entry, entered as System V enters a
-function.
+write access for a slice it writes (`u8[:]`) or an array by reference (`u32[N]&`), whose bytes in
+`post` are the elements hiss's function gives for it; `res` is hiss's function of the arguments in at
+least the result type's bits of `rax` (for a function that can abort, a `Hiss.Res`, the value it
+succeeds with; for a `void` function that writes a slice or an array, that it succeeds); and `ends`
+is `False`, no outcome but the return, or, for a function that can abort, exactly the panic: hiss's
+function is the abort a panic routine of the audit's list stands for, and control is at that
+routine's entry, entered as System V enters a function.
 -/
 
 open Lean Meta
@@ -219,13 +220,55 @@ def leanType? : String → Option Name
 /-- hiss's translation of a slice of `u8`, `const u8[:]` or `u8[:]`: its elements, `Array UInt8`. -/
 def u8Slice : Expr := mkApp (mkConst ``Array [Level.zero]) (mkConst ``UInt8)
 
-/-- The Lean type, as hiss translates it, of a parameter type goose-goose's header gives: one of hiss's
-fixed-width types, or `[:]1`, a slice of 1-byte elements, which the audit knows as a slice of `u8`
-(`Array UInt8`; the header does not tell `u8` from `i8` or `bool`, nor a slice the function may write
-from one it may not, so the Goose source's own line says which, `sourceParams`, and hiss's parameter
-must be `Array UInt8`). A slice of wider elements is not a shape the audit knows yet. -/
-def paramType? (s : String) : Option Expr :=
-  if s == "[:]1" then some u8Slice else (leanType? s).map (mkConst ·)
+/-- hiss's translation of an array of `u32`, `u32[N]`: its elements, `Array UInt32` (hiss's type
+drops the length `N`). -/
+def u32Array : Expr := mkApp (mkConst ``Array [Level.zero]) (mkConst ``UInt32)
+
+/-- What a parameter is, as goose-goose's header and the Goose source's line declare it (`findSpec`),
+and so how System V passes it and what memory it names. -/
+inductive Param where
+  /-- A value of one of hiss's fixed-width types, in one register. -/
+  | value
+  /-- A slice of `u8` (`[:]1` in the header), its pointer and its length in two registers, as goose's
+  C passes its `gg_slice { void *data; int64_t len; }`: `u8[:]` in the source, which the function may
+  write (`writes`), or `const u8[:]`. -/
+  | slice (writes : Bool)
+  /-- A reference to an array of `n` `u32`s, `u32[n]&` in the source and `&<4n>` in the header, as
+  goose's C passes it: a pointer to the `4 * n` bytes of its elements, in one register; a `&`
+  reference, which the function may write. Its length is its type's, in no register. -/
+  | words (n : Nat)
+  deriving BEq, Inhabited
+
+/-- A parameter the function may write: a `u8[:]` slice or an array by reference. -/
+def Param.writes : Param → Bool
+  | .slice w => w
+  | .words _ => true
+  | .value => false
+
+/-- The Lean type, as hiss translates it, of a parameter of kind `k` whose header type is `h`: one of
+hiss's fixed-width types, a slice of `u8` (`Array UInt8`; the header's `[:]1` does not tell `u8` from
+`i8` or `bool`, nor a slice the function may write from one it may not, so the Goose source's own
+line says which, `sourceParams`), or an array of `u32` (`Array UInt32`; the header's `&64` gives
+only the bytes, the source's `u32[16]&` the elements). A slice of wider elements, or an array of
+another type, is not a shape the audit knows yet. -/
+def paramType? (h : String) : Param → Option Expr
+  | .value => (leanType? h).map (mkConst ·)
+  | .slice _ => some u8Slice
+  | .words _ => some u32Array
+
+/-- `u32[N]&`, as the Goose source writes a reference to an array of `N` `u32`s: `N`. -/
+def wordsRef? (ty : String) : Option Nat := do
+  guard (ty.startsWith "u32[" && ty.endsWith "]&")
+  let n := ((ty.drop 4).dropEnd 2).toString
+  guard (!n.isEmpty && n.all Char.isDigit)
+  n.toNat?
+
+/-- `&B`, as goose-goose's header writes a reference to `B` bytes: `B`. -/
+def refBytes? (h : String) : Option Nat := do
+  guard (h.startsWith "&")
+  let b := (h.drop 1).toString
+  guard (!b.isEmpty && b.all Char.isDigit)
+  b.toNat?
 
 /-- The width of a fixed-width type, a `bool` taking the byte C passes it in. -/
 def typeWidth? : Name → Option Nat
@@ -265,10 +308,11 @@ def parseHeader (line : String) : Option (String × List String × String × Nat
 
 /-- The parameter types the Goose source writes on the line that declares `fname`, which must be
 exactly `fn fname(p: T, ...)` and the rest of the declaration after the `)`: each `T` as written
-(`const u8[:]`, `u8[:]`, `u32`, ...). A declaration of another form, or over several lines, is not
-read, and the audit fails on it: this is the one line of Goose the audit reads, to tell a slice the
-function may write (`u8[:]`) from one it may not (`const u8[:]`), which goose-goose's header writes
-alike (`[:]1`). -/
+(`const u8[:]`, `u8[:]`, `u32[16]&`, `u32`, ...). A declaration of another form, or over several
+lines, is not read, and the audit fails on it: this is the one line of Goose the audit reads, to tell
+a slice the function may write (`u8[:]`) from one it may not (`const u8[:]`), which goose-goose's
+header writes alike (`[:]1`), and to give an array by reference its elements (`u32[16]&`), where the
+header gives its bytes (`&64`). -/
 def sourceParams (line fname : String) : Option (List String) := do
   let pre := s!"fn {fname}("
   guard (line.startsWith pre)
@@ -497,16 +541,17 @@ structure Spec where
   source : String
   sourceSha : String
   /-- The result's type and width, returned in `rax`; `none` for a `void` function, which writes a
-  slice. -/
+  slice or an array. -/
   rax? : Option (Name × Nat)
   /-- The type of what hiss's function gives (under `Hiss.Res` if it can abort): the result's, or, for
-  a `void` function that writes a slice, that slice's elements after the call, `Array UInt8`. -/
+  a `void` function that writes a slice or an array, its elements after the call (`Array UInt8`,
+  `Array UInt32`). -/
   value : Expr
   /-- The function can abort: hiss translates it to a `Hiss.Res` of its value. -/
   errs : Bool
-  /-- For each parameter, in order, whether it is a slice the function may write: `u8[:]` in the Goose
-  source, not `const u8[:]`. -/
-  writes : List Bool
+  /-- Each parameter, in order, as the header and the Goose source declare it: a value, a slice the
+  function may write (`u8[:]`) or not (`const u8[:]`), or an array by reference (`u32[N]&`). -/
+  params : List Param
   /-- The source's line that declares the function, and its number. -/
   decl : String
   declLine : Nat
@@ -524,11 +569,12 @@ that name in that module, with that signature (a `Hiss.Res` of the result type f
 can abort), is the specification; the module imports Hiss alone. The source's line gives the
 parameters' types as written (`sourceParams`): each must be the header's, but for a slice of `u8`,
 the header's `[:]1`, which is `const u8[:]`, a slice the function may only read, or `u8[:]`, one it
-may write. A `void` function that writes exactly one slice is translated by hiss to a `Hiss.Res` of
-that slice's elements after the call, `Array UInt8` (hiss returns each slice a function may write,
-after its result if it has one): the one such shape the audit knows. A function that writes a slice
-and returns a value, or writes two, is not a shape the audit knows yet, nor is a `void` function that
-writes none. -/
+may write; and for a reference to an array of `u32`, the header's `&<B>`, which is `u32[N]&` with `4 *
+N = B`, an array the function may write. A `void` function that writes exactly one slice or array is
+translated by hiss to a `Hiss.Res` of its elements after the call, `Array UInt8` or `Array UInt32`
+(hiss returns each slice or reference a function may write, after its result if it has one): the one
+such shape the audit knows. A function that writes and returns a value, or writes two, is not a shape
+the audit knows yet, nor is a `void` function that writes none. -/
 def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (Except String Spec) := do
   let source := (sourceOf dir).toString
   let asm := dir / s!"{stem}.asm"
@@ -541,16 +587,22 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
     | return .error s!"{source}:{lineNo}, where {asm}'s first line says {fname} is declared: not `fn {fname}(p: T, ...)` on one line"
   unless srcTys.length == params.length do
     return .error s!"{source}:{lineNo} declares {srcTys.length} parameters of {fname}, {asm}'s first line {params.length}"
-  let mut writes : List Bool := []
+  let mut kinds : List Param := []
   for (h, w) in params.zip srcTys do
     if h == "[:]1" then
-      if w == "u8[:]" then writes := writes ++ [true]
-      else if w == "const u8[:]" then writes := writes ++ [false]
+      if w == "u8[:]" then kinds := kinds ++ [.slice true]
+      else if w == "const u8[:]" then kinds := kinds ++ [.slice false]
       else return .error s!"{source}:{lineNo}: a parameter of type {w} where {asm}'s first line has a slice of 1-byte elements: the audit knows u8[:] and const u8[:]"
+    else if let some b := refBytes? h then
+      let some n := wordsRef? w
+        | return .error s!"{source}:{lineNo}: a parameter of type {w} where {asm}'s first line has a reference to {b} bytes: the audit knows u32[N]&"
+      unless 4 * n == b do
+        return .error s!"{source}:{lineNo}: a parameter of type {w}, {4 * n} bytes, where {asm}'s first line has a reference to {b}"
+      kinds := kinds ++ [.words n]
     else
       unless h == w do
         return .error s!"{source}:{lineNo}: a parameter of type {w} where {asm}'s first line has {h}"
-      writes := writes ++ [false]
+      kinds := kinds ++ [.value]
   let module := (`GooseAsm.Spec).str (camel (dir.fileName.getD ""))
   let file := moduleFile module
   unless env.header.moduleNames.contains module do
@@ -565,29 +617,30 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
   let fn := module.str fname
   let some (.defnInfo d) := env.find? fn | return .error s!"{fn}: not in hiss's translation {module}"
   unless moduleOf env fn == some module do return .error s!"{fn}: not defined in {module}"
-  let some ps := params.mapM paramType? | return .error s!"{asm}: a type hiss's types do not name: {params}"
+  let some ps := (params.zip kinds).mapM (fun (h, k) => paramType? h k)
+    | return .error s!"{asm}: a type hiss's types do not name: {params}"
   let (as, res) := arrows d.type
   unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a == p) do
     return .error s!"{fn}'s parameters are not ({", ".intercalate params}), as goose-goose's header gives them"
-  let nw := writes.count true
+  let written := (kinds.zip ps).filter (·.1.writes)
   let fileSha ← sha256File file
   let sourceSha ← sha256File source
   if ret == "void" then
-    unless nw == 1 do
-      return .error s!"{asm}: a void function that writes {nw} slices: the audit knows a void function that writes one u8[:], whose elements hiss's function gives"
-    unless res.isAppOfArity ``Hiss.Res 1 && res.appArg! == u8Slice do
-      return .error s!"{fn}'s type does not end in Hiss.Res (Array UInt8), the elements of the slice it writes, as hiss translates a void function that writes one"
-    return .ok { fn, module, file, fileSha, header, source, sourceSha, rax? := none, value := u8Slice,
-                 errs := true, writes, decl := srcLine, declLine := lineNo }
-  unless nw == 0 do
-    return .error s!"{asm}: a function that writes a slice and returns {ret}: not a shape the audit knows yet"
+    let [(_, value)] := written
+      | return .error s!"{asm}: a void function that writes {written.length} slices or arrays: the audit knows a void function that writes one u8[:] or u32[N]&, whose elements hiss's function gives"
+    unless res.isAppOfArity ``Hiss.Res 1 && res.appArg! == value do
+      return .error s!"{fn}'s type does not end in Hiss.Res ({if value == u8Slice then "Array UInt8" else "Array UInt32"}), the elements of the slice or array it writes, as hiss translates a void function that writes one"
+    return .ok { fn, module, file, fileSha, header, source, sourceSha, rax? := none, value,
+                 errs := true, params := kinds, decl := srcLine, declLine := lineNo }
+  unless written.isEmpty do
+    return .error s!"{asm}: a function that writes a slice or an array and returns {ret}: not a shape the audit knows yet"
   let some r := leanType? ret | return .error s!"{asm}: a type hiss's types do not name: {ret}"
   let errs := res.isAppOfArity ``Hiss.Res 1 && res.appArg!.isConstOf r
   unless res.isConstOf r || errs do
     return .error s!"{fn}'s type is not {fname}({", ".intercalate params}) -> {ret}, as goose-goose's header gives it, nor -> Hiss.Res {r}"
   let some resultWidth := typeWidth? r | return .error s!"{fn}: no width for the result type {r}"
   return .ok { fn, module, file, fileSha, header, source, sourceSha, rax? := some (r, resultWidth),
-               value := mkConst r, errs, writes, decl := srcLine, declLine := lineNo }
+               value := mkConst r, errs, params := kinds, decl := srcLine, declLine := lineNo }
 
 /-- `UInt64.toBitVec (Reg64s.<r> (MachineData.regs t))`, a register read as a bit vector. -/
 def regBits (r : Name) (t : Expr) : Expr :=
@@ -643,31 +696,47 @@ def checkGhostOnly (env : Environment) (what : String) (field : Expr) (ghost : N
         return some s!"{what}: `{← pp c 0}` reads no entry state: a precondition on the arguments alone"
     return none
 
-/-- How System V passes a field of the ghost structure, an argument of the function: in one register
-(`reg`), or, a slice, in two, its pointer (`ptr? = some _`) and then its length (`reg`). -/
+/-- How System V passes a field of the ghost structure, an argument of the function: a value in one
+register (`reg`); a slice in two, its pointer (`ptr? = some _`) and then its length (`reg`); an array
+by reference in one, its pointer (`ptr?`, and `reg` the same). -/
 structure Passed where
   field : Name
   ty : Expr
+  kind : Param
   reg : Name
   ptr? : Option Name := none
 
-/-- The argument registers of the ghost's fields, in order: one for a value, two for a slice. goose-goose
-passes a slice as goose's C does, a `gg_slice { void *data; int64_t len; }` by value, a 16-byte struct
-of two INTEGER words, which System V gives two registers, the pointer then the length. -/
-def passing (env : Environment) (ghost : Name) : Except String (Array Passed) := do
+/-- The argument registers of the ghost's fields, in order: one for a value, two for a slice, one for
+an array by reference, each field's kind the Goose source's (`kinds?`, from the specification), or
+for a routine with none, a slice for an `Array UInt8` and a value otherwise. goose-goose passes a slice
+as goose's C does, a `gg_slice { void *data; int64_t len; }` by value, a 16-byte struct of two
+INTEGER words, which System V gives two registers, the pointer then the length; and a reference to an
+array as a pointer to its elements. -/
+def passing (env : Environment) (ghost : Name) (kinds? : Option (List Param)) :
+    Except String (Array Passed) := do
   let mut out := #[]
   let mut regs := argRegs
-  for f in getStructureFields env ghost do
+  let fields := getStructureFields env ghost
+  for h : j in [0:fields.size] do
+    let f := fields[j]
     let proj := ghost ++ f
     let some (.defnInfo pd) := env.find? proj | throw s!"{proj}: not a projection"
     let ty := (arrows pd.type).2
-    if ty == u8Slice then
+    let kind := match kinds? with
+      | some ks => ks[j]?.getD .value
+      | none => if ty == u8Slice then .slice false else .value
+    match kind with
+    | .slice _ =>
       let p :: l :: rest := regs | throw "more arguments than argument registers"
-      out := out.push { field := f, ty, reg := l, ptr? := some p }
+      out := out.push { field := f, ty, kind, reg := l, ptr? := some p }
       regs := rest
-    else
+    | .words _ =>
+      let p :: rest := regs | throw "more arguments than argument registers"
+      out := out.push { field := f, ty, kind, reg := p, ptr? := some p }
+      regs := rest
+    | .value =>
       let r :: rest := regs | throw "more arguments than argument registers"
-      out := out.push { field := f, ty, reg := r }
+      out := out.push { field := f, ty, kind, reg := r }
       regs := rest
   return out
 
@@ -677,9 +746,13 @@ for a 64-bit value, the low half for a 32-bit one, and the low half extended as 
 sign-extended) for an 8- or 16-bit one, the narrow-args convention. For a slice of `u8`, the length
 register read as goose's `int64_t` length is the number of elements, `(regBits len t).toInt =
 ↑x.f.size`, which also says the length is not negative and below `2 ^ 63`; its pointer register is
-described by `pre` and `acc` (`checkMemory`). Nothing more is assumed. -/
-def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option String) := do
-  let ps ← match passing env ghost with
+described by `pre` and `acc` (`checkMemory`). For an array by reference, `u32[N]&`, the number of
+elements is `N`, the length its type gives it, `x.f.size = N`: a call passes no length, and Goose's
+type admits no other (hiss's `Array UInt32` would); its pointer register is `pre`'s and `acc`'s.
+Nothing more is assumed. -/
+def checkArgs (env : Environment) (field : Expr) (ghost : Name) (kinds? : Option (List Param)) :
+    MetaM (Option String) := do
+  let ps ← match passing env ghost kinds? with
     | .ok ps => pure ps
     | .error e => return some s!"args: {e}"
   withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t (.const ``Kraken.X64.MachineData []) fun t => do
@@ -707,38 +780,47 @@ def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option 
                 mkAppM (if signed n then ``BitVec.signExtend else ``BitVec.setWidth) #[mkNatLit 32, v])
             | none => none
           | _ => none
-      let eq ← if p.ptr?.isSome then do
+      let eq ← match p.kind with
+        | .slice _ =>
           -- a slice: its length register, as goose's `int64_t`, is the number of elements
           let size ← mkAppM ``Array.size #[xf]
           mkEq (← mkAppM ``BitVec.toInt #[reg]) (← mkAppOptM ``Nat.cast #[mkConst ``Int, none, size])
-        else match expected? with
+        | .words n =>
+          -- an array by reference: the number of elements its type gives it
+          mkEq (← mkAppM ``Array.size #[xf]) (mkNatLit n)
+        | .value =>
+          match expected? with
           | some (w, rhs) => mkEq (← low w reg) (← rhs)
           | none => return some s!"args: no System V passing known for {f} : {ty}"
       unless ← withReducible (isDefEq c eq) do
-        return some s!"args: the equation for {f} is not `{← pp eq 0}` (its register {r}, as its type {ty} is passed)"
+        let why := match p.kind with
+          | .words n => s!"the length {n} its type u32[{n}] gives it"
+          | _ => s!"its register {r}, as its type {ty} is passed"
+        return some s!"args: the equation for {f} is not `{← pp eq 0}` ({why})"
     return none
 
-/-- **The memory**: `pre` and `post` are exactly, in order, the bytes of each slice argument where its
-pointer register points, the same pieces in both, and `acc` exactly access to them, all at the entry
-state's registers. A slice the function may only read (`const u8[:]` in the Goose source) is read-only
-bytes, `pointsToBytesRO (regBits ptr t) (Slice.bytes x.f)`, in both, with read access, `RdOK (regBits
-ptr t) x.f.size`: the theorem assumes of it only what its caller's slice holds, gives the same bytes
-back and writes none of them (a read-only cell has no store rule). A slice the function writes
-(`u8[:]`, `writes`) is read-write bytes, `pointsToBytes (regBits ptr t) (Slice.bytes x.f)`, in `pre`,
-with write access, `WrOK (regBits ptr t) x.f.size`; and in `post`, the elements hiss's function gives
-for it, `∃∗ v, ⌜spec <the ghost's fields> = Except.ok v⌝ ∗ pointsToBytes (regBits ptr t) (Slice.bytes
-v)`: where the call returns, the slice holds what hiss's function succeeds with. A read-write cell is
-exclusive, read-only cells are not (`CellDisjoint`), so a written slice's bytes in `pre` are apart from
-every other slice's and from the caller's frame: the contract covers the calls whose written slice
-overlaps no other argument, which hiss's translation (each slice a value) needs. With no slice
-argument, `pre` and `post` are `emp` and `acc` is `True`. `emp` pieces and `True` conjuncts are units,
-and ignored. -/
+/-- **The memory**: `pre` and `post` are exactly, in order, the bytes of each slice or array argument
+where its pointer register points, the same pieces in both, and `acc` exactly access to them, all at
+the entry state's registers. A slice the function may only read (`const u8[:]` in the Goose source) is
+read-only bytes, `pointsToBytesRO (regBits ptr t) (Slice.bytes x.f)`, in both, with read access,
+`RdOK (regBits ptr t) x.f.size`: the theorem assumes of it only what its caller's slice holds, gives
+the same bytes back and writes none of them (a read-only cell has no store rule). A slice the
+function writes (`u8[:]`) is read-write bytes, `pointsToBytes (regBits ptr t) (Slice.bytes x.f)`, in
+`pre`, with write access, `WrOK (regBits ptr t) x.f.size`; and in `post`, the elements hiss's
+function gives for it, `∃∗ v, ⌜spec <the ghost's fields> = Except.ok v⌝ ∗ pointsToBytes (regBits ptr
+t) (Slice.bytes v)`: where the call returns, the slice holds what hiss's function succeeds with. An
+array of `N` `u32`s by reference (`u32[N]&`), which the function may write, is the same with its
+elements' little-endian bytes, `Words.bytes`, and write access to its `4 * N` bytes, `WrOK (regBits
+ptr t) (4 * N)`, a numeral. A read-write cell is exclusive, read-only cells are not
+(`CellDisjoint`), so a written slice's or array's bytes in `pre` are apart from every other
+argument's and from the caller's frame: the contract covers the calls where they overlap no other
+argument, which hiss's translation (each a value) needs. With no slice or array argument, `pre` and
+`post` are `emp` and `acc` is `True`. `emp` pieces and `True` conjuncts are units, and ignored. -/
 def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host : Expr)
     (spec? : Option Spec) : MetaM (Option String) := do
-  let ps ← match passing env ghost with
+  let ps ← match passing env ghost (spec?.map (·.params)) with
     | .ok ps => pure ps
     | .error e => return some s!"memory: {e}"
-  let writes := (spec?.map (·.writes)).getD []
   let md := Expr.const ``Kraken.X64.MachineData []
   withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t => withLocalDeclD `s md fun s => do
     let mut pres : Array Expr := #[]
@@ -748,20 +830,29 @@ def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host :
       let p := ps[j]
       if let some ptr := p.ptr? then
         let xf := mkApp (.const (ghost ++ p.field) []) x
-        let bytes := expand env (mkApp (mkConst ``GooseAsm.Slice.bytes) xf)
-        if writes[j]?.getD false then
-          -- a slice the function writes: read-write bytes, and in `post` what hiss's function gives
-          let some sp := spec? | return some "memory: a slice the function writes, and no specification for its bytes after the call"
+        -- the elements as bytes: a `u8` slice's, or an array of `u32`s' little-endian words
+        let enc := match p.kind with
+          | .words _ => mkConst ``GooseAsm.Words.bytes
+          | _ => mkConst ``GooseAsm.Slice.bytes
+        let bytes := expand env (mkApp enc xf)
+        if p.kind.writes then
+          -- a slice or an array the function writes: read-write bytes, and in `post` what hiss's
+          -- function gives
+          let some sp := spec? | return some "memory: a slice or an array the function writes, and no specification for its bytes after the call"
           let fs := (getStructureFields env ghost).map fun f => mkApp (.const (ghost ++ f) []) x
           let app := mkAppN (.const sp.fn []) fs
           pres := pres.push (← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, bytes])
           let after ← withLocalDeclD `v sp.value fun v => do
             let ok ← mkAppOptM ``Except.ok #[mkConst ``Hiss.Abort, sp.value, v]
             let piece ← mkAppM ``X86WP.Heap.SepProp.sepConj #[← mkAppM ``X86WP.Heap.SepProp.pure #[← mkEq app ok],
-              ← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, mkApp (mkConst ``GooseAsm.Slice.bytes) v]]
+              ← mkAppM ``X86WP.Heap.pointsToBytes #[regBits ptr t, mkApp enc v]]
             mkAppOptM ``X86WP.Heap.SepProp.sepExists #[sp.value, ← mkLambdaFVars #[v] piece]
           posts := posts.push (expand env after)
-          access := access.push (mkAppN (mkConst ``X86WP.WrOK) #[host, regBits ptr t, ← mkAppM ``Array.size #[xf]])
+          -- write access to its bytes: a slice's size, or an array's `4 * N`, as a numeral
+          let n ← match p.kind with
+            | .words n => pure (mkNatLit (4 * n))
+            | _ => mkAppM ``Array.size #[xf]
+          access := access.push (mkAppN (mkConst ``X86WP.WrOK) #[host, regBits ptr t, n])
         else
           let piece ← mkAppM ``X86WP.Heap.pointsToBytesRO #[regBits ptr t, bytes]
           pres := pres.push piece
@@ -774,7 +865,7 @@ def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host :
         return some s!"{what} is not exactly `{shown}`: {got.length} pieces for {want.length}"
       for (g, w) in got.zip want do
         unless ← withReducible (isDefEq g w) do
-          return some s!"{what}: `{← pp g 0}` is not `{← pp w 0}`: {what} is exactly `{shown}`, the slices' bytes where their pointers point, read-only for a slice the function only reads, read-write for one it writes"
+          return some s!"{what}: `{← pp g 0}` is not `{← pp w 0}`: {what} is exactly `{shown}`, the slices' and arrays' bytes where their pointers point, read-only for a slice the function only reads, read-write for one it writes and for an array by reference"
       return none
     let sepOf (e : Expr) := (sepPieces (expand env e)).filter (!·.isConstOf ``X86WP.Heap.SepProp.emp)
     if let some e ← exactly "pre" (sepOf (fields[0]!.beta #[x, t])) pres.toList "emp" then return some e
@@ -785,7 +876,7 @@ def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host :
       return some s!"acc is not exactly `{if accWant.isEmpty then "True" else " ∧ ".intercalate accWant}`: {acc.length} conjuncts for {access.size}"
     for (g, w) in acc.zip access.toList do
       unless ← withReducible (isDefEq g w) do
-        return some s!"acc: `{← pp g 0}` is not `{← pp w 0}`: acc is exactly access to the slices' bytes, read access to one the function only reads, write access to one it writes"
+        return some s!"acc: `{← pp g 0}` is not `{← pp w 0}`: acc is exactly access to the slices' and arrays' bytes, read access to a slice the function only reads, write access to one it writes and to an array by reference"
     return none
 
 /-- The equation `eqn` of a result: the low `w` bits of `rax` at the return `s` on its left, `w`
@@ -818,9 +909,9 @@ def checkRaxEq (eqn t s : Expr) (value? : Option (Expr × Name × Nat)) : MetaM 
 ghost's fields in order, `w` at least the width of the result type, extended (zero or sign) above it.
 For a specification that can abort, a `Hiss.Res`, `res` is `∃ v, spec fields = .ok v ∧` that
 equation of `v`: the return happens where hiss's function succeeds, and holds what it succeeds with.
-For a `void` function, which writes a slice, `res` is exactly `∃ v, spec fields = .ok v`: the return
-happens where hiss's function succeeds, and nothing is said of `rax` (what it succeeds with is the
-slice's elements, which `post` states, `checkMemory`). For a hand-written routine, the low bits of
+For a `void` function, which writes a slice or an array, `res` is exactly `∃ v, spec fields = .ok v`:
+the return happens where hiss's function succeeds, and nothing is said of `rax` (what it succeeds with
+is the slice's or the array's elements, which `post` states, `checkMemory`). For a hand-written routine, the low bits of
 `rax` are a value of the ghost alone. -/
 def checkRes (env : Environment) (field : Expr) (ghost : Name) (spec? : Option Spec) :
     MetaM (Option String) := do
@@ -831,10 +922,10 @@ def checkRes (env : Environment) (field : Expr) (ghost : Name) (spec? : Option S
     let some sp := spec? | return (← checkRaxEq body t s none).map (s!"res: {·}")
     let app := mkAppN (.const sp.fn []) (fields.map fun f => mkApp (.const (ghost ++ f) []) x)
     let some (result, width) := sp.rax? | do
-      -- a `void` function that writes a slice: the success alone
+      -- a `void` function that writes a slice or an array: the success alone
       let shape := s!"∃ v : {← pp sp.value 0}, {sp.fn} <the ghost's fields> = Except.ok v"
       unless body.isAppOfArity ``Exists 2 do
-        return some s!"res is not `{shape}`, for {sp.fn}, a void function that writes a slice"
+        return some s!"res is not `{shape}`, for {sp.fn}, a void function that writes a slice or an array"
       let .lam n ty b _ := body.appArg! | return some s!"res is not `{shape}`"
       unless ty == sp.value do return some s!"res: its value is of {← pp ty 0}, not {← pp sp.value 0}"
       withLocalDeclD n ty fun v => do
@@ -1108,7 +1199,7 @@ def auditTheorem (codes : Std.HashMap Name (Name × Option String)) (thm : Name)
       checkAssumption env "acc" fields[5]! s.ghost specFn,
       checkGhostOnly env "pre" fields[0]! s.ghost true,
       checkGhostOnly env "acc" fields[5]! s.ghost false,
-      checkArgs env fields[1]! s.ghost,
+      checkArgs env fields[1]! s.ghost (spec?.map (·.params)),
       checkMemory env fields s.ghost host spec?,
       checkEnds env fields[4]! s.ghost spec? ((prog?.map (·.outside)).getD []) host]
     for c in checks do
