@@ -5,7 +5,7 @@
 # review it, and commit it with the change that made it.
 
 toolchain: leanprover/lean4:v4.37.1
-graken: https://github.com/SorinS/goose-graken @ 572d501b46a275219701d99072813f322040bbc8
+graken: https://github.com/SorinS/goose-graken @ 138a55b11939993ca2674a9aa63c8a07c90c6272
 hiss: https://github.com/SorinS/hiss @ ce5a3c7b2698b1a4982603d67143a0e046cebf69 (lean)
 
 theorems: 8
