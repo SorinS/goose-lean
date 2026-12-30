@@ -177,38 +177,55 @@ requires the call to land on the panic routine's symbol.
   code): every input either returns or reaches it, and which is hiss's
   `Res`. That the routine prints the message and exits, so never returns,
   is the C runtime's, not proved here; the link test checks it.
-- `GooseAsm/HashRounds.lean`: B2.4's proof pilot, a loop. The source,
-  `text/hash_rounds/hash_rounds.goose`, advances `h` by `n` rounds of `h *
-  31 + 7` with `for i in 0..n`, a loop whose body never reads its binding;
-  goose-goose (`// regen.sh: --all`: its eligibility rule keeps every loop
-  in C, which the C compilers close, unroll or vectorize) counts it down to
-  0 as B2.4 lays such a loop out, rotated, its test at the bottom and a copy
-  before it: `mov rax, rsi`, `test rdi, rdi`, `je .L3`; at `.L1` a round,
-  `mov rdx, rax`, `shl rdx, 5`, `sub rdx, rax`, `lea rax, [rdx+7]`, then
-  `add rdi, -1` and `jne .L1`, the add's flags the test; at `.L3`, `ret`.
-  hiss translates the loop to a `for` over Lean's legacy range `[0 :
-  n.toNat - 0]` in `Id.run do`. `hash_rounds_meets_code`: hiss's
-  `hash_rounds` is in `rax`, the arguments in the whole of `rdi` and
-  `rsi`. The loop is cut at its head, a cut for each number of rounds done
-  (`Cut.loop i` at `gg_hash_rounds_1.L1`); X86WP's fixpoint asks of each cut's
-  region only that every run from it returns or reaches a cut with a
-  smaller measure, so the proof is two regions, the entry's and the
-  head's, and no induction of its own. At `.loop i`: `i < n`, `rdi` is `n
-  - i` as a number, `rax` is the round repeated `i` times (`Nat.repeat`),
-  and the entry's `rsp`, callee-saved registers and direction flag are
-  kept; the measure is `n - i`. The section below takes it as the template
-  for later loop proofs.
+- `GooseAsm/HashRounds.lean`: B2.4's proof pilot, a loop, and since B2.6
+  two. The source, `text/hash_rounds/hash_rounds.goose`, advances `h` by `n`
+  rounds of `h * 31 + 7` with `for i in 0..n`, a loop whose body never reads
+  its binding (`// regen.sh: --all`: until B2.6 goose-goose's loop rule kept
+  the loop in C, which the C compilers close, unroll or vectorize; B2.6's
+  takes it, and `--leaves` writes the same file). B2.6 unrolls a short
+  counted loop eight times and folds the copies: eight rounds are one
+  product and one sum, `r * 31^8 + 7 * (31^8 - 1) / 30`, whose two 64-bit
+  constants it hoists into registers. So the code is two loops, each
+  counted down to 0 as B2.4 lays a loop out, rotated, its test at the
+  bottom and a copy before it: `mov rax, rsi`, `mov r8, 199007908736`, `mov
+  r9, 852891037441`, `test rdi, rdi`, `je .L1`; `mov rdx, rdi`, `and rdx,
+  7`, `shr rdi, 3`, `test rdx, rdx`, `je .L3`; at `.L4` a round left over,
+  `mov rsi, rax`, `shl rsi, 5`, `sub rsi, rax`, `lea rax, [rsi+7]`, then
+  `add rdx, -1` and `jne .L4`, the add's flags the test; at `.L3` `test rdi,
+  rdi`, `je .L1`; at `.L6` a turn of eight rounds, `imul rax, r9`, `add rax,
+  r8`, then `add rdi, -1` and `jne .L6`; at `.L1`, `ret`. hiss translates
+  the loop to a `for` over Lean's legacy range `[0 : n.toNat - 0]` in
+  `Id.run do`. `hash_rounds_meets_code`: hiss's `hash_rounds` is in `rax`,
+  the arguments in the whole of `rdi` and `rsi`. Each loop is cut at its
+  head, a cut for each number of trips done: `Cut.rem j` at
+  `gg_hash_rounds_1.L4`, `j` of the `N % 8` rounds left over done (`N` is
+  `n` as a number), and `Cut.unr q` at `gg_hash_rounds_1.L6`, `q` of the `N
+  / 8` turns done; and the return, `Cut.done` at `.L1`. X86WP's fixpoint
+  asks of each cut's region only that every run from it returns or reaches
+  a cut with a smaller measure, so the proof is four regions, the entry's,
+  each head's and the return's, and no induction of its own. At `.rem j`:
+  `j < N % 8`, `rdx` is `N % 8 - j` and `rdi` is `N / 8` as numbers, `rax`
+  is the round repeated `j` times (`Nat.repeat`); at `.unr q`: `q < N / 8`,
+  `rdi` is `N / 8 - q`, `rax` is the round repeated `8 * q + N % 8` times;
+  at both, `r8` and `r9` hold the two constants; at every cut the entry's
+  `rsp`, callee-saved registers and direction flag are kept. The measure is
+  `N + 3` at the entry, `N % 8 - j + N / 8 + 2` at `.rem j`, `N / 8 - q + 1`
+  at `.unr q`, 0 at `.done`. The composition lemma, `round8`, makes eight
+  rounds the code's product and sum. The section below takes the proof as
+  the template for later loop proofs, its part on an unrolled loop what
+  the second loop added.
 - `GooseAsm/Fnv1a.lean`: the first loop over memory. The source,
   `text/fnv1a/fnv1a.goose`, hashes a `const u8[:]` with FNV-1a, `for b in
   data { h = (h ^ b) * 0x100000001b3; }` from the offset basis (`// regen.sh:
   --all`, as `hash_rounds`). goose-goose passes the slice as goose's C passes
   a `gg_slice { void *data; int64_t len; }`, the pointer in `rdi` and the
   length in `rsi`, and counts an index up in `rdx`, both tests signed as the
-  `int64_t` is: `mov rax, <basis>`, `xor edx, edx`, `test rsi, rsi`, `jle
-  .L3`; at `.L1` `mov r8, <prime>`, `movzx r9d, byte [rdi+rdx]`, `xor rax,
-  r9`, `imul rax, r8`, `add rdx, 1`, `cmp rdx, rsi`, `jl .L1`; at `.L3`
-  `ret`. hiss translates the slice to its elements, an `Array UInt8`, and the
-  loop to a `for b in data` over that array in `Id.run do`, which Lean's
+  `int64_t` is: `mov rax, <basis>`, `xor edx, edx`, `mov r8, <prime>` (in
+  the loop until B2.6, which hoists a loop's 64-bit constants), `test rsi,
+  rsi`, `jle .L3`; at `.L1` `movzx r9d, byte [rdi+rdx]`, `xor rax, r9`,
+  `imul rax, r8`, `add rdx, 1`, `cmp rdx, rsi`, `jl .L1`; at `.L3` `ret`.
+  hiss translates the slice to its elements, an `Array UInt8`, and the loop
+  to a `for b in data` over that array in `Id.run do`, which Lean's
   `Array.forIn_pure_yield_eq_foldl` makes a fold (`fnv1a_eq`).
   `fnv1a_meets_code`: hiss's `fnv1a` of the slice's elements is in `rax`.
   Its contract is the first to read memory (the shape the audit now knows,
@@ -218,8 +235,9 @@ requires the call to land on the panic routine's symbol.
   gives the same bytes back; the reservation is 0. Nothing is written: a
   read-only cell has no store rule, and `acc` grants no write. The loop is cut
   at its head, a cut per trip done, and at its return; at `.loop i`, `rdx` is
-  `i`, `rax` the fold over the first `i` bytes (`prefixHash`), and the
-  memory the slice's bytes at `rdi` (the template's memory part, below).
+  `i`, `rax` the fold over the first `i` bytes (`prefixHash`), `r8` the
+  prime, and the memory the slice's bytes at `rdi` (the template's memory
+  part, below).
 - `GooseAsm/XorInto.lean`: the first loop that writes memory. The source,
   `text/xor_into/xor_into.goose`, xors one byte slice into another, `for i
   in 0..dst.len { dst[i] = dst[i] ^ src[i]; }`, as ChaCha20 xors its
@@ -466,14 +484,15 @@ requires the call to land on the panic routine's symbol.
   then patches copies of each program, finding the bytes with its own
   reading of the ELF file, in eight places: `qr_step.asm`'s `rol eax, 16`
   made a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed
-  at `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short,
-  `fnv1a.asm`'s `movzx r9d, byte [rdi+rdx]` made to read `[rdi+rdx*2]` (its
-  SIB byte's scale), `xor_into.asm`'s store `xor [rdi+r8], r9b` made `or`
+  at `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L6`, the back edge
+  of its turns of eight, one byte short, `fnv1a.asm`'s `movzx r9d, byte
+  [rdi+rdx]` made to read `[rdi+rdx*2]` (its SIB byte's scale),
+  `xor_into.asm`'s store `xor [rdi+r8], r9b` made `or`
   (its opcode), its bounds check's `jae .Lbounds` made `jb`,
   `quarter_round.asm`'s last bounds check `cmp r8, 16` made to compare with
   17, and its store `mov [rdi+rsi*4], r9d` made to write `[rdi+rsi*8]`; the
   check must fail on each, at that line (`qr_step.asm:10`,
-  `grid_cell.asm:34`, `hash_rounds.asm:15`, `fnv1a.asm:12`,
+  `grid_cell.asm:34`, `hash_rounds.asm:30`, `fnv1a.asm:12`,
   `xor_into.asm:14`, `xor_into.asm:12`, `quarter_round.asm:13`,
   `quarter_round.asm:36`). CI's link job runs both on `t`;
   the link test on a Linux machine runs them on the programs and JIT
@@ -483,7 +502,7 @@ Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
 `./recheck.sh` re-checks every theorem `statements.txt` lists (the twelve),
-with everything they depend on (9,724 declarations), in checkers
+with everything they depend on (9,761 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -769,10 +788,12 @@ tables point into the Goose source and no file carries a local path.
 Graken's reader takes such a line as an empty one, nasm and goose-asm
 assemble the same bytes with it as without, and regen.sh checks that each
 `%line` names the file's own source so. Every file is goose-goose
-24fd64d's (B2.5: loops in assembly, symbols from Goose names; against
-B2.4's 3d553ef, the proved files changed in their labels alone, and three
-of them gained a `%line` before their `ret`), and every spec is hiss
-0.7.0+dev's (the
+0049329's (B2.6: a loop's 64-bit constants in registers across it, short
+counted loops unrolled and their copies folded; against B2.5's 24fd64d,
+`fnv1a.asm`'s prime moved before its loop and `hash_rounds.asm` became
+two loops, and every other file is the same byte for byte; B2.5 named the
+symbols after their Goose functions, `gg_<name>_<id>`), and every spec is
+hiss 0.7.0+dev's (the
 fork's dev, ce5a3c7; hiss 0.7.3, upstream's release with our merged
 fixes, translates every source the same but for its version line, so the
 pin stays). Code emitted afresh for the same source changes the MANIFEST's
@@ -782,12 +803,13 @@ translation emitted afresh changes its SHA-256 in `statements.txt`.
 
 ## A loop proof, as a template
 
-What `hash_rounds_meets_code` needed, for the loops after it, what
-`fnv1a_meets_code` added for a loop over memory, what
-`xor_into_meets_code` added for a loop that writes memory and can panic,
-what `quarter_round_meets_code` added for an array by reference with a
-bounds check per index, and what `chacha_block_meets_code` added for a loop with
-a stack frame and a long body (the last four parts).
+What `hash_rounds_meets_code` needed, for the loops after it, and what it
+added when B2.6 unrolled its loop into two; what `fnv1a_meets_code` added
+for a loop over memory, what `xor_into_meets_code` added for a loop that
+writes memory and can panic, what `quarter_round_meets_code` added for an
+array by reference with a bounds check per index, and what
+`chacha_block_meets_code` added for a loop with a stack frame and a long
+body (the last five parts).
 
 **Which loops can be proved.** A specification is hiss's translation, and
 hiss 0.7.0+dev (and 0.7.3, the same) translates:
@@ -823,50 +845,60 @@ size (`List.length_range'`, `Std.Legacy.Range.size`): `hash_rounds_eq`,
 step at a time instead of the fold.
 
 **The code's shape.** B2.4 lays a loop out rotated: the entry tests the
-count and jumps past the loop (`test rdi, rdi`, `je .L3`), the head `.L1`
-is the body, and the back edge tests the flags of the body's last
-arithmetic (`add rdi, -1`, `jne .L1`), which X86WP's normaliser gives as
-`(rdi - 1#64 == 0#64) = false`. A loop that never reads its binding
-counts `hi - lo` down to 0 in a 64-bit register (a narrower count is
-zero-extended into it first).
+count and jumps past the loop (`test rdx, rdx`, `je .L3`, for
+`hash_rounds`' rounds left over), the head `.L4` is the body, and the back
+edge tests the flags of the body's last arithmetic (`add rdx, -1`, `jne
+.L4`), which X86WP's normaliser gives as `(rdx - 1#64 == 0#64) = false`. A
+loop that never reads its binding counts `hi - lo` down to 0 in a 64-bit
+register (a narrower count is zero-extended into it first). Since B2.6 a
+short one is unrolled into two such loops, one after the other (the part
+on an unrolled loop, below).
 
-**The cut table and the invariant.** `inductive Cut | entry | loop (i :
-Nat)`, a cut at the head for each number of trips done, as Doppio cuts its
-loops; `lab` gives the head's label as Graken's reader scopes it,
-`gg_<function>_<id>.L<k>`. The invariant at `.loop i`, `pre`:
+**The cut table and the invariant.** A constructor of `inductive Cut` for
+each loop's head, a cut there for each number of trips done (`Cut.rem (j :
+Nat)` for the rounds left over), as Doppio cuts its loops; `lab` gives the
+head's label as Graken's reader scopes it, `gg_<function>_<id>.L<k>`. The
+invariant at `.rem j`, `pre`, with `N` the count as a number:
 
 - what the entry gave and the code keeps: `rsp = t.rsp`, `SavedRegs t s`,
   `s.df = false`, `Kept t s`, `RdOK rsp 8`;
-- the trips' bound, `i < n`: the head is reached only with a trip to go;
-- the count register as the trips to go, as a number: `rdi.toNat = n.toNat
-  - i`, which `bv_omega` relates to `i` and `n`, and which shows that
-  `rdi - 1` neither wraps nor is 0 but at the last trip;
-- each register of the loop's state as hiss's state after `i` trips:
-  `rax.toBitVec = (Nat.repeat round i h).toBitVec`. Indexing the cut by
-  `i`, a ghost, names that state with no existential.
+- the trips' bound, `j < N % 8`: the head is reached only with a trip to
+  go;
+- the count register as the trips to go, as a number: `rdx.toNat = N % 8 -
+  j`, which `bv_omega` relates to `j` and `N`, and which shows that `rdx -
+  1` neither wraps nor is 0 but at the last trip;
+- each register of the loop's state as hiss's state after `j` trips:
+  `rax.toBitVec = (Nat.repeat round j h).toBitVec`. Indexing the cut by
+  `j`, a ghost, names that state with no existential;
+- each register the loop keeps for the code after it, as the code before
+  it left it: `rdi` (`N / 8`, the second loop's count) and the constants in
+  `r8` and `r9`.
 
 `mem` is the entry's memory assertion, here with nothing to change (a loop
-over memory says there what `i` trips have written); `meas` is the trips
-to go, `n - i`, and `n + 1` at the entry. The invariant stays in the cut
-table: the contract is of the audited shape (arguments in registers, the
-result hiss's function), so the statement audit needed no new shape.
+over memory says there what `j` trips have written); `meas` is the trips
+to go and what comes after them, `N % 8 - j + N / 8 + 2`, so that leaving
+the loop for the second one's head, or for the return, is a step down too,
+and `N + 3` at the entry. The invariant stays in the cut table: the
+contract is of the audited shape (arguments in registers, the result
+hiss's function), so the statement audit needed no new shape.
 
 **The regions and the tactics.** Each region is `have hk : XInfixAt
 blocks.code k := blocks.code_eq ▸ hk` (`asm_blocks`: `xrun` follows a jump
 only into a block that starts with its label), `xenter hk`, `obtain` the
 cut's facts, `xrun hk`. `xrun` follows the jumps and fall-throughs into
 blocks that are not cuts (`.L3`) and stops at a jump into a cut and at
-`ret`, one goal for each path, its branch condition an inaccessible
-hypothesis (`rename_i`, then `simpa using` makes `(a == b) = false` an
-`a ≠ b`). At a jump into the head, `xcut (.loop (i + 1))` leaves three
-goals: the invariant (the kept facts reused, the count's by `bv_omega`, the
-state's by the step lemma), the memory (`exact hm`) and the measure
-(`omega`). At a `ret`, `xend` and the contract's return lemma
-(`rounds_ret`), `xsep` for the memory. The step lemma is the body as the
-code computes it, `round_toBitVec`: `(round r).toBitVec = r.toBitVec <<< 5
-- r.toBitVec + 7#64`, by `BitVec.shiftLeft_eq_mul_twoPow` and `bv_omega`;
-`bv_omega` is `omega` on the bits' numbers, on the standard axioms, unlike
-`bv_decide`.
+`ret`, one goal for each path, its branch conditions inaccessible
+hypotheses (`have h : <the condition> := by assumption` names one, as
+`rename_i` does; `simpa using` makes `(a == b) = false` an `a ≠ b`). At a
+jump into the head, `xcut (.rem (j + 1))` leaves three goals: the
+invariant (the kept facts reused, the count's by `bv_omega`, the state's
+by the step lemma), the memory (`exact hm`) and the measure (`omega`). At
+the return (a cut of its own, `.done`, since B2.6), `ret`, `xend` and the
+contract's return lemma (`rounds_ret`), `xsep` for the memory. The step
+lemma is the body as the code computes it, `round_toBitVec`: `(round
+r).toBitVec = r.toBitVec <<< 5 - r.toBitVec + 7#64`, by
+`BitVec.shiftLeft_eq_mul_twoPow` and `bv_omega`; `bv_omega` is `omega` on
+the bits' numbers, on the standard axioms, unlike `bv_decide`.
 
 **No lemma was added to Graken or X86WP.** X86WP's rules step through the
 body, the flags of `add` and the back edge, and its cut fixpoint
@@ -880,6 +912,53 @@ step and specification lemmas.
 in the invariant, and `foldl_range'_succ`. Nested loops: an inner cut
 indexed by both counts, the measure lexicographic (`X86WP.Loop.lex`). A
 loop over a slice: below.
+
+### A loop unrolled
+
+What `hash_rounds_meets_code` added when B2.6 unrolled its loop eight
+times: two loops in one function, registers that a loop reads and never
+writes, and the unrolled copies' composition.
+
+**Two loops, a cut each.** The rounds left over and the turns of eight are
+two loops, one after the other, each head a cut indexed by its own trips
+(`.rem j` at `.L4`, `.unr q` at `.L6`), and the return a cut too (`.done`
+at `.L1`, measure 0). Every path from a cut reaches a cut further on: the
+first loop's measure is its trips to go plus the second's count and 2, the
+second's its trips to go plus 1. The second loop's invariant counts the
+rounds done in both, `rax` the round repeated `8 * q + N % 8` times, so
+that it is entered at `q = 0` from the first loop's last trip (`j + 1 = N
+% 8`) and from the entry (`N % 8 = 0`) alike.
+
+**The count's split.** `and rdx, 7` and `shr rdi, 3` split the count:
+`and7` and `shr3` make the registers `N % 8` and `N / 8` as numbers
+(`BitVec.toNat_and` with `Nat.and_two_pow_sub_one_eq_mod`,
+`BitVec.toNat_ushiftRight` with `Nat.shiftRight_eq_div_pow`), so that
+`omega` reasons with them, and `Nat.mod_add_div` ties them to `N`. One of
+`xrun`'s paths cannot run (no round left over and no turn, after the first
+test found `n ≠ 0`): `exfalso`, then `omega`.
+
+**Constants in registers.** B2.6 hoists a loop's 64-bit constants, which
+no immediate holds, into registers before it, so the invariant of each
+loop that reads one states the register's value (`r8.toBitVec =
+199007908736#64`): the entry's `mov` puts it there (at `xcut`, `dsimp`
+leaves the literal's equation `True`) and no trip writes it, so each
+trip's cut passes the fact on. `fnv1a`'s prime in `r8` is the same.
+
+**The composition lemma.** A turn computes `r8 + rax * r9`, X86WP's normal
+form of `imul rax, r9` and `add rax, r8` (`add` writes source plus
+destination). `round8` makes eight rounds one product and one sum in
+`UInt64`, `Nat.repeat round 8 r = r * 852891037441 + 199007908736`, by
+`simp only [Nat.repeat, round, UInt64.add_mul, UInt64.mul_assoc,
+UInt64.add_assoc]`, whose simprocs fold the numerals, and `rfl`;
+`round8_toBitVec` states it as the code computes it. `Range.repeat_add`,
+`Nat.repeat f (m + n) b = Nat.repeat f m (Nat.repeat f n b)`, makes a turn
+eight rounds more (`rounds_turn`), and `Nat.div_add_mod` the last turn's
+count `N` (`rounds_all`). The turn's new `rax` is rewritten to its spec
+form before `xcut`, as `fnv1a`'s product is (the memory part, below).
+
+**No lemma was added to Graken or X86WP.** The new lemmas are GooseAsm's:
+`Range.repeat_add`, and the module's composition, split and count lemmas.
+The module builds in 3 seconds.
 
 ### A loop over memory
 
@@ -915,8 +994,9 @@ data`), with `s.regs.rdi = t.regs.rdi` among the facts: the address the
 code computes is `s.rdi + s.rdx`, so the read's offset normalises to
 `rdx`. At the entry's `xcut`, the entry's `pre` (at `t.regs.rdi`) is
 turned into it by `hdi`; at the return, back. The other facts are the
-template's, with `rdx.toNat = i`, `rsi.toInt = data.size` and
-`RdOK rdi data.size` (for the read's access) kept.
+template's, with `rdx.toNat = i`, `rsi.toInt = data.size`, the prime in
+`r8` (which B2.6 loads before the loop: the part on an unrolled loop's
+constants, above) and `RdOK rdi data.size` (for the read's access) kept.
 
 **The read.** `movzx r9d, byte [rdi+rdx]` is stepped by `xrun` itself once
 the module imports `X86WP.Rules.Window`, whose `@[xside]` lemma
@@ -943,14 +1023,16 @@ region; Lean's kernel, checking it, took minutes and gigabytes, in two
 places (`debug.skipKernelTC` tells the two apart):
 
 - `xcut`, whose `dsimp` restates the cut's facts of the state after a trip,
-  a record whose `rax` holds `(h ^ b) * 1099511628211#64`, as facts of its
-  fields. The kernel most likely unfolds the product's arithmetic where it
-  compares the record with the cut's state, before it reduces the
-  projections. So rewrite the new register's value to its spec form before
-  `xcut` (`rw [hstep]`, `hstep : <the product> = (prefixHash data (i +
-  1)).toBitVec`, from the step lemma): the kernel then meets `prefixHash`,
-  which does not unfold, and the check takes no time. `hash_rounds`'s `<<<
-  5`, `-` and `+ 7` met no such cost.
+  a record whose `rax` holds `(h ^ b) * 1099511628211#64` (`(h ^ b) * r8`
+  since B2.6 keeps the prime in `r8`), as facts of its fields. The kernel
+  most likely unfolds the product's arithmetic where it compares the
+  record with the cut's state, before it reduces the projections. So
+  rewrite the new register's value to its spec form before `xcut` (`rw
+  [hstep]`, `hstep : <the product> = (prefixHash data (i + 1)).toBitVec`,
+  from the step lemma): the kernel then meets `prefixHash`, which does not
+  unfold, and the check takes no time. `hash_rounds`'s `<<<
+  5`, `-` and `+ 7` met no such cost; its turn of eight, a product too, is
+  rewritten the same way.
 - A `ret` stepped straight after the trip (`xrun` following the fall-through
   into `.L3`), on the same record: cut the return too (`Cut.done` at `.L3`,
   measure 0), so that `ret` runs on the cut's own state, and the trip's
