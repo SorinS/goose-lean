@@ -25,14 +25,17 @@ Graken and hiss revisions and the toolchain, which the file names, so that a bum
 
 The checks fail the run, after the file is written: the shape of the type (one hypothesis, the
 placement), the axioms, the files the code was read from, the specification's link to the same
-source, and four of the contract's fields: `args` assumes one register per argument as System V
-passes it and nothing more; `pre`, `args` and `acc` read neither the result register nor the
-specification, so none assumes the result, and every piece of `pre` and `acc` reads the entry state,
-so neither assumes anything of the arguments alone; `res` is hiss's function of the arguments in at
-least the result type's bits of `rax` (for a function that can abort, a `Hiss.Res`, the value it
-succeeds with); and `ends` is `False`, no outcome but the return, or, for a function that can
-abort, exactly the panic: hiss's function is the abort a panic routine of the audit's list stands
-for, and control is at that routine's entry, entered as System V enters a function.
+source, and every field of the contract: `args` assumes one register per argument as System V
+passes it (two for a slice, its pointer and its length) and nothing more; `pre`, `args` and `acc`
+read neither the result register nor the specification, so none assumes the result, and every piece
+of `pre` and `acc` reads the entry state, so neither assumes anything of the arguments alone; `pre`
+and `post` are exactly the bytes of the slice arguments, read-only, where their pointers point, and
+`acc` exactly read access to those bytes, so a theorem assumes of memory only what its caller's
+slices hold and writes none of it; `res` is hiss's function of the arguments in at least the result
+type's bits of `rax` (for a function that can abort, a `Hiss.Res`, the value it succeeds with); and
+`ends` is `False`, no outcome but the return, or, for a function that can abort, exactly the panic:
+hiss's function is the abort a panic routine of the audit's list stands for, and control is at that
+routine's entry, entered as System V enters a function.
 -/
 
 open Lean Meta
@@ -55,7 +58,18 @@ def convention : List Name := [
   ``X86WP.Mech.StackOK, ``X86WP.Mech.StackAt, ``X86WP.RdOK, ``X86WP.WrOK,
   ``Kraken.X64.SysV.Call, ``Kraken.X64.SysV.Ret, ``Kraken.X64.SysV.SavedRegs,
   ``Kraken.X64.Stack.EntryAligned, ``Kraken.X64.Stack.RetCell, ``Kraken.Stack.Reserve,
-  ``Kraken.Stack.Owned]
+  ``Kraken.Stack.Owned,
+  -- the memory: the separation logic `pre`, `post` and `R` are stated in, and how it meets Kraken's
+  -- memory (`Satisfies`, `KMatches`); and the read-only bytes a slice argument's `pre` names
+  ``X86WP.Heap.SepProp, ``X86WP.Heap.SepProp.Satisfies, ``X86WP.Heap.Heap, ``X86WP.Heap.Heap.KMatches,
+  ``X86WP.Heap.HeapCell.byte, ``X86WP.Heap.SepProp.emp, ``X86WP.Heap.Heap.empty,
+  ``X86WP.Heap.SepProp.sepConj, ``X86WP.Heap.Heap.Disjoint, ``X86WP.Heap.Heap.CellDisjoint,
+  ``X86WP.Heap.Heap.union, ``X86WP.Heap.SepProp.anyHeap, ``X86WP.Heap.pointsToBytesRO,
+  ``X86WP.Heap.pointsTo8RO, ``X86WP.Heap.Heap.singletonRO]
+
+/-- Definitions of the convention by structural recursion, whose bodies are their recursors': printed
+by their equations instead. -/
+def byEquations : List Name := [``X86WP.Heap.pointsToBytesRO]
 
 /-- System V's integer argument registers, in order. -/
 def argRegs : List Name := [``Kraken.X64.Reg64s.rdi, ``Kraken.X64.Reg64s.rsi, ``Kraken.X64.Reg64s.rdx,
@@ -189,6 +203,16 @@ def leanType? : String → Option Name
   | "i8" => some ``Int8 | "i16" => some ``Int16 | "i32" => some ``Int32 | "i64" => some ``Int64
   | "bool" => some ``Bool
   | _ => none
+
+/-- hiss's translation of a slice of `u8`, `const u8[:]`: its elements, `Array UInt8`. -/
+def u8Slice : Expr := mkApp (mkConst ``Array [Level.zero]) (mkConst ``UInt8)
+
+/-- The Lean type, as hiss translates it, of a parameter type goose-goose's header gives: one of hiss's
+fixed-width types, or `[:]1`, a slice of 1-byte elements, which the audit knows as a slice of `u8`
+(`Array UInt8`; the header does not tell `u8` from `i8` or `bool`, and hiss's parameter must be
+`Array UInt8`). A slice of wider elements is not a shape the audit knows yet. -/
+def paramType? (s : String) : Option Expr :=
+  if s == "[:]1" then some u8Slice else (leanType? s).map (mkConst ·)
 
 /-- The width of a fixed-width type, a `bool` taking the byte C passes it in. -/
 def typeWidth? : Name → Option Nat
@@ -477,11 +501,11 @@ def findSpec (env : Environment) (dir : System.FilePath) (stem : String) : IO (E
   let fn := module.str fname
   let some (.defnInfo d) := env.find? fn | return .error s!"{fn}: not in hiss's translation {module}"
   unless moduleOf env fn == some module do return .error s!"{fn}: not defined in {module}"
-  let some ps := params.mapM leanType? | return .error s!"{asm}: a type hiss's types do not name: {params}"
+  let some ps := params.mapM paramType? | return .error s!"{asm}: a type hiss's types do not name: {params}"
   let some r := leanType? ret | return .error s!"{asm}: a type hiss's types do not name: {ret}"
   let (as, res) := arrows d.type
   let errs := res.isAppOfArity ``Hiss.Res 1 && res.appArg!.isConstOf r
-  unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a.isConstOf p) && (res.isConstOf r || errs) do
+  unless as.length == ps.length && (as.zip ps).all (fun (a, p) => a == p) && (res.isConstOf r || errs) do
     return .error s!"{fn}'s type is not {fname}({", ".intercalate params}) -> {ret}, as goose-goose's header gives it, nor -> Hiss.Res {r}"
   let some resultWidth := typeWidth? r | return .error s!"{fn}: no width for the result type {r}"
   return .ok { fn, module, file, fileSha := ← sha256File file, header, source,
@@ -541,25 +565,58 @@ def checkGhostOnly (env : Environment) (what : String) (field : Expr) (ghost : N
         return some s!"{what}: `{← pp c 0}` reads no entry state: a precondition on the arguments alone"
     return none
 
+/-- How System V passes a field of the ghost structure, an argument of the function: in one register
+(`reg`), or, a slice, in two, its pointer (`ptr? = some _`) and then its length (`reg`). -/
+structure Passed where
+  field : Name
+  ty : Expr
+  reg : Name
+  ptr? : Option Name := none
+
+/-- The argument registers of the ghost's fields, in order: one for a value, two for a slice. goose-goose
+passes a slice as goose's C does, a `gg_slice { void *data; int64_t len; }` by value, a 16-byte struct
+of two INTEGER words, which System V gives two registers, the pointer then the length. -/
+def passing (env : Environment) (ghost : Name) : Except String (Array Passed) := do
+  let mut out := #[]
+  let mut regs := argRegs
+  for f in getStructureFields env ghost do
+    let proj := ghost ++ f
+    let some (.defnInfo pd) := env.find? proj | throw s!"{proj}: not a projection"
+    let ty := (arrows pd.type).2
+    if ty == u8Slice then
+      let p :: l :: rest := regs | throw "more arguments than argument registers"
+      out := out.push { field := f, ty, reg := l, ptr? := some p }
+      regs := rest
+    else
+      let r :: rest := regs | throw "more arguments than argument registers"
+      out := out.push { field := f, ty, reg := r }
+      regs := rest
+  return out
+
 /-- **The arguments**: `args` is one equation per field of the ghost structure, in order, between the
 field and the bits of its System V register that the field's type is passed in: the whole register
 for a 64-bit value, the low half for a 32-bit one, and the low half extended as the type is (zero- or
-sign-extended) for an 8- or 16-bit one, the narrow-args convention. Nothing more is assumed. -/
+sign-extended) for an 8- or 16-bit one, the narrow-args convention. For a slice of `u8`, the length
+register read as goose's `int64_t` length is the number of elements, `(regBits len t).toInt =
+↑x.f.size`, which also says the length is not negative and below `2 ^ 63`; its pointer register is
+described by `pre` and `acc` (`checkMemory`). Nothing more is assumed. -/
 def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option String) := do
-  let fields := getStructureFields env ghost
-  if fields.size > argRegs.length then return some "more ghost fields than argument registers"
+  let ps ← match passing env ghost with
+    | .ok ps => pure ps
+    | .error e => return some s!"args: {e}"
   withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t (.const ``Kraken.X64.MachineData []) fun t => do
     let cs := conjuncts (expand env (field.beta #[x, t]))
-    unless cs.length == fields.size do
-      return some s!"args has {cs.length} conjuncts for {fields.size} ghost fields: one equation per argument, nothing else"
-    for ((f, c), r) in (fields.toList.zip cs).zip argRegs do
-      let proj := ghost ++ f
-      let some (.defnInfo pd) := env.find? proj | return some s!"{proj}: not a projection"
-      let ty := (arrows pd.type).2
-      let xf := mkApp (.const proj []) x
+    unless cs.length == ps.size do
+      return some s!"args has {cs.length} conjuncts for {ps.size} ghost fields: one equation per argument, nothing else"
+    for (p, c) in ps.toList.zip cs do
+      let f := p.field
+      let ty := p.ty
+      let r := p.reg
+      let xf := mkApp (.const (ghost ++ f) []) x
       let reg := regBits r t
       let expected? : Option (Nat × MetaM Expr) :=
-        if ty.isAppOfArity ``BitVec 1 && natLit? ty.appArg! == some 64 then some (64, pure xf)
+        if p.ptr?.isSome then none
+        else if ty.isAppOfArity ``BitVec 1 && natLit? ty.appArg! == some 64 then some (64, pure xf)
         else match ty with
           | .const n [] =>
             match typeWidth? n with
@@ -572,10 +629,57 @@ def checkArgs (env : Environment) (field : Expr) (ghost : Name) : MetaM (Option 
                 mkAppM (if signed n then ``BitVec.signExtend else ``BitVec.setWidth) #[mkNatLit 32, v])
             | none => none
           | _ => none
-      let some (w, rhs) := expected? | return some s!"args: no System V passing known for {f} : {ty}"
-      let eq ← mkEq (← low w reg) (← rhs)
+      let eq ← if p.ptr?.isSome then do
+          -- a slice: its length register, as goose's `int64_t`, is the number of elements
+          let size ← mkAppM ``Array.size #[xf]
+          mkEq (← mkAppM ``BitVec.toInt #[reg]) (← mkAppOptM ``Nat.cast #[mkConst ``Int, none, size])
+        else match expected? with
+          | some (w, rhs) => mkEq (← low w reg) (← rhs)
+          | none => return some s!"args: no System V passing known for {f} : {ty}"
       unless ← withReducible (isDefEq c eq) do
         return some s!"args: the equation for {f} is not `{← pp eq 0}` (its register {r}, as its type {ty} is passed)"
+    return none
+
+/-- **The memory**: `pre` and `post` are exactly, in order, the bytes of each slice argument, read-only,
+where its pointer register points (`pointsToBytesRO (regBits ptr t) (Slice.bytes x.f)`), the same in
+both; and `acc` is exactly read access to them (`RdOK (regBits ptr t) x.f.size`). So a theorem assumes
+of memory only what its caller's slices hold and gives the same bytes back, and it writes none of them:
+a read-only cell has no store rule, and `acc` grants no write access. With no slice argument, `pre`
+and `post` are `emp` and `acc` is `True`. `emp` pieces and `True` conjuncts are units, and ignored. -/
+def checkMemory (env : Environment) (fields : Array Expr) (ghost : Name) (host : Expr) :
+    MetaM (Option String) := do
+  let ps ← match passing env ghost with
+    | .ok ps => pure ps
+    | .error e => return some s!"memory: {e}"
+  let md := Expr.const ``Kraken.X64.MachineData []
+  withLocalDeclD `x (.const ghost []) fun x => withLocalDeclD `t md fun t => withLocalDeclD `s md fun s => do
+    let mut pieces : Array Expr := #[]
+    let mut access : Array Expr := #[]
+    for p in ps do
+      if let some ptr := p.ptr? then
+        let xf := mkApp (.const (ghost ++ p.field) []) x
+        let bytes := expand env (mkApp (mkConst ``GooseAsm.Slice.bytes) xf)
+        pieces := pieces.push (← mkAppM ``X86WP.Heap.pointsToBytesRO #[regBits ptr t, bytes])
+        access := access.push (mkAppN (mkConst ``X86WP.RdOK) #[host, regBits ptr t, ← mkAppM ``Array.size #[xf]])
+    let exactly (what : String) (got want : List Expr) (unit : String) : MetaM (Option String) := do
+      let wantS ← want.mapM (pp · 0)
+      let shown := if want.isEmpty then unit else " ∗ ".intercalate wantS
+      unless got.length == want.length do
+        return some s!"{what} is not exactly `{shown}`: {got.length} pieces for {want.length}"
+      for (g, w) in got.zip want do
+        unless ← withReducible (isDefEq g w) do
+          return some s!"{what}: `{← pp g 0}` is not `{← pp w 0}`: {what} is exactly `{shown}`, the slices' bytes, read-only, where their pointers point"
+      return none
+    let sepOf (e : Expr) := (sepPieces (expand env e)).filter (!·.isConstOf ``X86WP.Heap.SepProp.emp)
+    if let some e ← exactly "pre" (sepOf (fields[0]!.beta #[x, t])) pieces.toList "emp" then return some e
+    if let some e ← exactly "post" (sepOf (fields[2]!.beta #[x, t, s])) pieces.toList "emp" then return some e
+    let acc := (conjuncts (expand env (fields[5]!.beta #[x, t]))).filter (!·.isConstOf ``True)
+    let accWant ← access.toList.mapM (pp · 0)
+    unless acc.length == access.size do
+      return some s!"acc is not exactly `{if accWant.isEmpty then "True" else " ∧ ".intercalate accWant}`: {acc.length} conjuncts for {access.size}"
+    for (g, w) in acc.zip access.toList do
+      unless ← withReducible (isDefEq g w) do
+        return some s!"acc: `{← pp g 0}` is not `{← pp w 0}`: acc is exactly read access to the slices' bytes"
     return none
 
 /-- The equation `eqn` of a result: the low `w` bits of `rax` at the return `s` on its left, `w`
@@ -717,6 +821,15 @@ def printConst (env : Environment) (n : Name) (ind : Nat := 0) : MetaM (Array St
   match ci with
   | .defnInfo d => return #[s!"{pre}def {n} : {← pp d.type (ind + 4)} :=", s!"{pre}  {← pp d.value (ind + 2)}"]
   | _ => return #[s!"{pre}{n} : {← pp ci.type (ind + 4)}"]
+
+/-- A definition by structural recursion, printed by its type and its equations (`byEquations`). -/
+def printEqns (n : Name) : MetaM (Array String) := do
+  let some ci := (← getEnv).find? n | throwError "{n}: unknown"
+  let some eqs ← getEqnsFor? n | throwError "{n}: no equations"
+  let mut out := #[s!"def {n} : {← pp ci.type 4}, by its equations:"]
+  for e in eqs do
+    out := out.push s!"  {← pp (← inferType (← mkConstWithLevelParams e)) 4}"
+  return out
 
 def depLines : IO (Array String) := do
   let tc := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
@@ -871,6 +984,7 @@ def auditTheorem (codes : Std.HashMap Name (Name × Option String)) (thm : Name)
       checkGhostOnly env "pre" fields[0]! s.ghost true,
       checkGhostOnly env "acc" fields[5]! s.ghost false,
       checkArgs env fields[1]! s.ghost,
+      checkMemory env fields s.ghost host,
       checkEnds env fields[4]! s.ghost spec? ((prog?.map (·.outside)).getD []) host]
     for c in checks do
       if let some e ← c then errs := errs.push e
@@ -899,7 +1013,7 @@ def main : MetaM Unit := do
   out := out ++ #["", s!"theorems: {thms.size}"] ++ thms.map (s!"  {·}")
   out := out ++ #["", "== The convention: X86WP's Contract.Meets and the System V conditions it is made of", ""]
   for n in convention do
-    out := out ++ (← printConst env n) ++ #[""]
+    out := out ++ (← if byEquations.contains n then printEqns n else printConst env n) ++ #[""]
   out := out ++ #["== The panic routines an ends may name, each for the abort of hiss's it stands for", ""]
   for r in panicRoutines do
     out := out ++ #[s!"{r.label}: {r.abort}", s!"  {r.what}", ""]

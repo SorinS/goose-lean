@@ -146,6 +146,79 @@ def Kraken.Stack.Owned : Nat → BitVec 64 → Mem 64 → Prop :=
   fun (n : Nat) (a : BitVec 64) (m : Mem 64) =>
     ∃ (bs : List UInt8), List.length bs = n ∧ List.At bs a = m
 
+structure X86WP.Heap.SepProp : Type
+  holds : X86WP.Heap.Heap → Prop
+
+def X86WP.Heap.SepProp.Satisfies : X86WP.Heap.SepProp → Mem 64 → Prop :=
+  fun (P : X86WP.Heap.SepProp) (m : Mem 64) =>
+    ∃ (h : X86WP.Heap.Heap), P.holds h ∧ X86WP.Heap.Heap.KMatches h m
+
+structure X86WP.Heap.Heap : Type
+  phys : BitVec 64 → Option X86WP.Heap.HeapCell
+  mapped : BitVec 64 → Bool :=
+      fun (x : BitVec 64) => Bool.false
+
+def X86WP.Heap.Heap.KMatches : X86WP.Heap.Heap → Mem 64 → Prop :=
+  fun (h : X86WP.Heap.Heap) (m : Mem 64) =>
+    ∀ (a : BitVec 64) (c : X86WP.Heap.HeapCell),
+      h.phys a = Option.some c →
+        Std.ExtHashMap.get? m a = Option.some { toBitVec := X86WP.Heap.HeapCell.byte c }
+
+def X86WP.Heap.HeapCell.byte : X86WP.Heap.HeapCell → BitVec 8 :=
+  fun (x : X86WP.Heap.HeapCell) =>
+    match x with
+    | X86WP.Heap.HeapCell.rw b => b
+    | X86WP.Heap.HeapCell.ro b => b
+
+def X86WP.Heap.SepProp.emp : X86WP.Heap.SepProp :=
+  { holds := fun (h : X86WP.Heap.Heap) => h = X86WP.Heap.Heap.empty }
+
+def X86WP.Heap.Heap.empty : X86WP.Heap.Heap :=
+  { phys := fun (x : BitVec 64) => Option.none }
+
+def X86WP.Heap.SepProp.sepConj : X86WP.Heap.SepProp → X86WP.Heap.SepProp → X86WP.Heap.SepProp :=
+  fun (P Q : X86WP.Heap.SepProp) =>
+    {
+      holds := fun (h : X86WP.Heap.Heap) =>
+        ∃ (h₁ : X86WP.Heap.Heap),
+          ∃ (h₂ : X86WP.Heap.Heap),
+            X86WP.Heap.Heap.Disjoint h₁ h₂ ∧
+              h = X86WP.Heap.Heap.union h₁ h₂ ∧ P.holds h₁ ∧ Q.holds h₂ }
+
+def X86WP.Heap.Heap.Disjoint : X86WP.Heap.Heap → X86WP.Heap.Heap → Prop :=
+  fun (h₁ h₂ : X86WP.Heap.Heap) =>
+    (∀ (a : BitVec 64), X86WP.Heap.Heap.CellDisjoint (h₁.phys a) (h₂.phys a)) ∧
+      ∀ (a : BitVec 64), h₁.mapped a = Bool.false ∨ h₂.mapped a = Bool.false
+
+def X86WP.Heap.Heap.CellDisjoint : Option X86WP.Heap.HeapCell → Option X86WP.Heap.HeapCell → Prop :=
+  fun (c₁ c₂ : Option X86WP.Heap.HeapCell) =>
+    c₁ = Option.none ∨
+      c₂ = Option.none ∨
+        ∃ (b : BitVec 8),
+          c₁ = Option.some (X86WP.Heap.HeapCell.ro b) ∧ c₂ = Option.some (X86WP.Heap.HeapCell.ro b)
+
+def X86WP.Heap.Heap.union : X86WP.Heap.Heap → X86WP.Heap.Heap → X86WP.Heap.Heap :=
+  fun (h₁ h₂ : X86WP.Heap.Heap) =>
+    { phys := fun (a : BitVec 64) => Option.or (h₁.phys a) (h₂.phys a),
+      mapped := fun (a : BitVec 64) => h₁.mapped a || h₂.mapped a }
+
+def X86WP.Heap.SepProp.anyHeap : X86WP.Heap.SepProp :=
+  { holds := fun (x : X86WP.Heap.Heap) => True }
+
+def X86WP.Heap.pointsToBytesRO : BitVec 64 → List (BitVec 8) → X86WP.Heap.SepProp, by its equations:
+  ∀ (a : BitVec 64), a ↦ᵣ [] = X86WP.Heap.SepProp.emp
+  ∀ (a : BitVec 64) (b : BitVec 8) (bs : List (BitVec 8)), a ↦ᵣ (b :: bs) = a ↦₈ᵣ b ∗ (a + 1#64) ↦ᵣ bs
+
+def X86WP.Heap.pointsTo8RO : BitVec 64 → BitVec 8 → X86WP.Heap.SepProp :=
+  fun (a : BitVec 64) (v : BitVec 8) =>
+    { holds := fun (h : X86WP.Heap.Heap) => h = X86WP.Heap.Heap.singletonRO a v }
+
+def X86WP.Heap.Heap.singletonRO : BitVec 64 → BitVec 8 → X86WP.Heap.Heap :=
+  fun (a : BitVec 64) (b : BitVec 8) =>
+    {
+      phys := fun (x : BitVec 64) =>
+        if x = a then Option.some (X86WP.Heap.HeapCell.ro b) else Option.none }
+
 == The panic routines an ends may name, each for the abort of hiss's it stands for
 
 gg_asm_division_by_zero: Hiss.Abort.divByZero

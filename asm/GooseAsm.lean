@@ -8,3 +8,4 @@ import GooseAsm.GridCellAt
 import GooseAsm.Blocks
 import GooseAsm.HashRounds
 import GooseAsm.Range
+import GooseAsm.Slice
