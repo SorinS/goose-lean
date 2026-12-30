@@ -8,9 +8,10 @@ toolchain: leanprover/lean4:v4.37.1
 graken: https://github.com/SorinS/goose-graken @ 138a55b11939993ca2674a9aa63c8a07c90c6272
 hiss: https://github.com/SorinS/hiss @ ce5a3c7b2698b1a4982603d67143a0e046cebf69 (lean)
 
-theorems: 11
+theorems: 12
   GooseAsm.AbsdiffU32.absdiff_u32_meets_code
   GooseAsm.Add3.add3_meets_code
+  GooseAsm.ChachaBlock.chacha_block_meets_code
   GooseAsm.ClampI16.clamp_i16_meets_code
   GooseAsm.Fnv1a.fnv1a_meets_code
   GooseAsm.GridCell.grid_cell_meets_code
@@ -335,6 +336,286 @@ def Hiss.Res : Type → Type :=
     acc :=
       fun (x : GooseAsm.Add3.Args) (x_1 : Kraken.X64.MachineData) => True
   spec: none, a hand-written routine: no Goose source text/text.goose for text/add3.asm, so res is written by hand (on the audit's list of hand-written routines)
+
+== theorem GooseAsm.ChachaBlock.chacha_block_meets_code
+
+  module: GooseAsm.ChachaBlock (GooseAsm/ChachaBlock.lean)
+  type:
+    ∀ [inst : X86WP.XHost] {k : Nat},
+      X86WP.XInfixAt GooseAsm.ChachaBlock.code k →
+        X86WP.Mech.Contract.Meets GooseAsm.ChachaBlock.blockC 104
+          (Kraken.Labels.label! "gg_chacha_block_1")
+  code: GooseAsm.ChachaBlock.code := GooseAsm.QuarterRound.text.fn.chacha_block, read by asm_text_nasm_open from text/chacha20/MANIFEST, sha256 aabbb22e8d8e72742ba9140b550dc0ecd6c6d60f978b5f9ef98188e7bcf99519
+    b98f5ed3bb22c6ffdf39db7e177b6f6e4347f8d1d84ef247b6c3c3c3ee0ec095  add32.asm
+    dfee934caaa2757dcf94d048bc55c146fe9b3bed0b1a380592265ee2181781f2  chacha_block.asm
+    ac744d32c7622341fc6f3618d733d30c867016add9b776ca41b99c1887f6d588  qr_b12.asm
+    a32f73e0f54559df825d24357c031361482cee0d4d6a4c094c45c1607348395c  qr_b7.asm
+    657d700f91e089c20b9e42e12994f09dc2db5ad74ac92fe379cd2f604774a857  qr_d8.asm
+    198012c66d04bcd22aff44a7f0ab2eebb7deb137b40f8140aa3b438219ae4d7b  qr_step.asm
+    91729a8b09efef1805fff994212659554d677a8afb4ae4d26233522053be47d6  quarter_round.asm
+    called outside the files: gg_asm_index_out_of_bounds
+    ⸨prog|
+      gg_chacha_block_1:
+      pushq %rbx
+      pushq %r12
+      pushq %r13
+      pushq %r14
+      pushq %r15
+      pushq %rbp
+      subq $56, %rsp
+      movq %rdi, 24(%rsp)
+      movq %rsi, 32(%rsp)
+      movl (%rdi), %edx
+      movl 4(%rdi), %esi
+      movl 8(%rdi), %r8d
+      movl 12(%rdi), %r9d
+      movl 16(%rdi), %r10d
+      movl 20(%rdi), %r11d
+      movl 24(%rdi), %ecx
+      movl 28(%rdi), %eax
+      movl 32(%rdi), %r14d
+      movl 36(%rdi), %r15d
+      movl 40(%rdi), %ebp
+      movl 44(%rdi), %ebx
+      movl %ebx, 8(%rsp)
+      movl 48(%rdi), %ebx
+      movl 52(%rdi), %r12d
+      movl 56(%rdi), %r13d
+      movl 60(%rdi), %edi
+      movq $10, 16(%rsp)
+      gg_chacha_block_1.L1:
+      addl %r10d, %edx
+      xorl %edx, %ebx
+      roll $16, %ebx
+      addl %ebx, %r14d
+      xorl %r14d, %r10d
+      roll $12, %r10d
+      addl %r10d, %edx
+      xorl %edx, %ebx
+      roll $8, %ebx
+      addl %ebx, %r14d
+      xorl %r14d, %r10d
+      roll $7, %r10d
+      addl %r11d, %esi
+      xorl %esi, %r12d
+      roll $16, %r12d
+      addl %r12d, %r15d
+      xorl %r15d, %r11d
+      roll $12, %r11d
+      addl %r11d, %esi
+      xorl %esi, %r12d
+      roll $8, %r12d
+      addl %r12d, %r15d
+      xorl %r15d, %r11d
+      roll $7, %r11d
+      addl %ecx, %r8d
+      xorl %r8d, %r13d
+      roll $16, %r13d
+      addl %r13d, %ebp
+      xorl %ebp, %ecx
+      roll $12, %ecx
+      addl %ecx, %r8d
+      movl %r8d, 40(%rsp)
+      xorl %r8d, %r13d
+      roll $8, %r13d
+      addl %r13d, %ebp
+      xorl %ebp, %ecx
+      roll $7, %ecx
+      movl 8(%rsp), %r8d
+      addl %eax, %r9d
+      xorl %r9d, %edi
+      roll $16, %edi
+      addl %edi, %r8d
+      xorl %r8d, %eax
+      roll $12, %eax
+      addl %eax, %r9d
+      xorl %r9d, %edi
+      roll $8, %edi
+      addl %edi, %r8d
+      xorl %r8d, %eax
+      roll $7, %eax
+      addl %r11d, %edx
+      xorl %edx, %edi
+      roll $16, %edi
+      addl %edi, %ebp
+      xorl %ebp, %r11d
+      roll $12, %r11d
+      addl %r11d, %edx
+      xorl %edx, %edi
+      roll $8, %edi
+      addl %edi, %ebp
+      xorl %ebp, %r11d
+      roll $7, %r11d
+      addl %ecx, %esi
+      xorl %esi, %ebx
+      roll $16, %ebx
+      addl %ebx, %r8d
+      xorl %r8d, %ecx
+      roll $12, %ecx
+      addl %ecx, %esi
+      xorl %esi, %ebx
+      roll $8, %ebx
+      addl %ebx, %r8d
+      xorl %r8d, %ecx
+      roll $7, %ecx
+      movl %r8d, 8(%rsp)
+      movl 40(%rsp), %r8d
+      addl %eax, %r8d
+      xorl %r8d, %r12d
+      roll $16, %r12d
+      addl %r12d, %r14d
+      xorl %r14d, %eax
+      roll $12, %eax
+      addl %eax, %r8d
+      xorl %r8d, %r12d
+      roll $8, %r12d
+      addl %r12d, %r14d
+      xorl %r14d, %eax
+      roll $7, %eax
+      addl %r10d, %r9d
+      xorl %r9d, %r13d
+      roll $16, %r13d
+      addl %r13d, %r15d
+      xorl %r15d, %r10d
+      roll $12, %r10d
+      addl %r10d, %r9d
+      xorl %r9d, %r13d
+      roll $8, %r13d
+      addl %r13d, %r15d
+      xorl %r15d, %r10d
+      roll $7, %r10d
+      decq 16(%rsp)
+      jnz gg_chacha_block_1.L1
+      movl %edi, 48(%rsp)
+      movq 24(%rsp), %rdi
+      addl (%rdi), %edx
+      movq 32(%rsp), %rdi
+      movl %edx, (%rdi)
+      movq 24(%rsp), %rdx
+      addl 4(%rdx), %esi
+      movl %esi, 4(%rdi)
+      addl 8(%rdx), %r8d
+      movl %r8d, 8(%rdi)
+      addl 12(%rdx), %r9d
+      movl %r9d, 12(%rdi)
+      addl 16(%rdx), %r10d
+      movl %r10d, 16(%rdi)
+      addl 20(%rdx), %r11d
+      movl %r11d, 20(%rdi)
+      addl 24(%rdx), %ecx
+      movl %ecx, 24(%rdi)
+      addl 28(%rdx), %eax
+      movl %eax, 28(%rdi)
+      addl 32(%rdx), %r14d
+      movl %r14d, 32(%rdi)
+      addl 36(%rdx), %r15d
+      movl %r15d, 36(%rdi)
+      addl 40(%rdx), %ebp
+      movl %ebp, 40(%rdi)
+      movl 8(%rsp), %esi
+      addl 44(%rdx), %esi
+      movl %esi, 44(%rdi)
+      addl 48(%rdx), %ebx
+      movl %ebx, 48(%rdi)
+      addl 52(%rdx), %r12d
+      movl %r12d, 52(%rdi)
+      addl 56(%rdx), %r13d
+      movl %r13d, 56(%rdi)
+      movl 48(%rsp), %esi
+      addl 60(%rdx), %esi
+      movl %esi, 60(%rdi)
+      gg_chacha_block_1.Lret:
+      addq $56, %rsp
+      popq %rbp
+      popq %r15
+      popq %r14
+      popq %r13
+      popq %r12
+      popq %rbx
+      ret⸩
+  entry: label gg_chacha_block_1, stack reservation 104
+  contract: GooseAsm.ChachaBlock.blockC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.ChachaBlock.Args
+    ghost: structure GooseAsm.ChachaBlock.Args
+      state : Array UInt32
+      out : Array UInt32
+    pre :=
+      fun (x : GooseAsm.ChachaBlock.Args) (t : Kraken.X64.MachineData) =>
+        t.regs.rdi.toBitVec ↦ₛ GooseAsm.Words.bytes x.state ∗
+          t.regs.rsi.toBitVec ↦ₛ GooseAsm.Words.bytes x.out
+    args :=
+      fun (x : GooseAsm.ChachaBlock.Args) (x_1 : Kraken.X64.MachineData) =>
+        Array.size x.state = 16 ∧ Array.size x.out = 16
+    post :=
+      fun (x : GooseAsm.ChachaBlock.Args) (t x_1 : Kraken.X64.MachineData) =>
+        (∃∗ v : Array UInt32 × Array UInt32,
+            ⌜GooseAsm.Spec.Chacha20.chacha_block x.state x.out = Except.ok v⌝ ∗
+              t.regs.rdi.toBitVec ↦ₛ GooseAsm.Words.bytes v.fst) ∗
+          ∃∗ v : Array UInt32 × Array UInt32,
+            ⌜GooseAsm.Spec.Chacha20.chacha_block x.state x.out = Except.ok v⌝ ∗
+              t.regs.rsi.toBitVec ↦ₛ GooseAsm.Words.bytes v.snd
+    res :=
+      fun (x : GooseAsm.ChachaBlock.Args) (x_1 x_2 : Kraken.X64.MachineData) =>
+        ∃ (v : Array UInt32 × Array UInt32),
+          GooseAsm.Spec.Chacha20.chacha_block x.state x.out = Except.ok v
+    ends :=
+      fun (x : GooseAsm.ChachaBlock.Args) (x_1 : Kraken.X64.MachineData) (x_2 : Int64)
+          (x_3 : Kraken.X64.MachineData) =>
+        False
+    acc :=
+      fun (x : GooseAsm.ChachaBlock.Args) (t : Kraken.X64.MachineData) =>
+        X86WP.WrOK t.regs.rdi.toBitVec 64 ∧ X86WP.WrOK t.regs.rsi.toBitVec 64
+  spec: GooseAsm.Spec.Chacha20.chacha_block, from GooseAsm.Spec.Chacha20 (GooseAsm/Spec/Chacha20.lean), sha256 036b0dc443a5b076a1febea8163b69290d4e6657a2ce26d488f4e247d54e3e4f
+    -- Generated by hiss 0.7.0+dev from text/chacha20/chacha20.goose. Do not edit.
+    source: text/chacha20/chacha20.goose, sha256 022cf00f4c9f586f2a262c4252c3933f9c11461bf104ff8fe6fcb35cb16083c3
+    declared at line 32: fn chacha_block(state: u32[16]&, out: u32[16]&) {
+    def GooseAsm.Spec.Chacha20.chacha_block : Array UInt32 → Array UInt32 → Hiss.Res (Array UInt32 × Array UInt32) :=
+      fun (state out : Array UInt32) =>
+        have state := state;
+        have out := out;
+        have x := state;
+        do
+        let __s ←
+          ForIn.forIn [:Hiss.rangeCount 0 10] x fun (_h0 : Nat) (__s : Array UInt32) =>
+              have x := __s;
+              have round := 0 + Int64.ofNat _h0;
+              do
+              let _h1 ← GooseAsm.Spec.Chacha20.quarter_round x 0 4 8 12
+              have x : Array UInt32 := _h1
+              let _h2 ← GooseAsm.Spec.Chacha20.quarter_round x 1 5 9 13
+              have x : Array UInt32 := _h2
+              let _h3 ← GooseAsm.Spec.Chacha20.quarter_round x 2 6 10 14
+              have x : Array UInt32 := _h3
+              let _h4 ← GooseAsm.Spec.Chacha20.quarter_round x 3 7 11 15
+              have x : Array UInt32 := _h4
+              let _h5 ← GooseAsm.Spec.Chacha20.quarter_round x 0 5 10 15
+              have x : Array UInt32 := _h5
+              let _h6 ← GooseAsm.Spec.Chacha20.quarter_round x 1 6 11 12
+              have x : Array UInt32 := _h6
+              let _h7 ← GooseAsm.Spec.Chacha20.quarter_round x 2 7 8 13
+              have x : Array UInt32 := _h7
+              let _h8 ← GooseAsm.Spec.Chacha20.quarter_round x 3 4 9 14
+              have x : Array UInt32 := _h8
+              Pure.pure (ForInStep.yield x)
+        have x : Array UInt32 := __s
+        let __s ←
+          ForIn.forIn [:Hiss.rangeCount 0 16] out fun (_h9 : Nat) (__s : Array UInt32) =>
+              have out := __s;
+              have i := 0 + Int64.ofNat _h9;
+              do
+              let __do_lift ← Hiss.get x i
+              let __do_lift_1 ← Hiss.get state i
+              let __do_lift ← Hiss.set out i (GooseAsm.Spec.Chacha20.add32 __do_lift __do_lift_1)
+              have out : Array UInt32 := __do_lift
+              Pure.pure (ForInStep.yield out)
+        have out : Array UInt32 := __s
+        Pure.pure (state, out)
+  also of GooseAsm:
+    def GooseAsm.Words.bytes : Array UInt32 → List (BitVec 8) :=
+      fun (a : Array UInt32) => List.flatMap GooseAsm.Words.word a.toList
+    def GooseAsm.Words.word : UInt32 → List (BitVec 8) :=
+      fun (w : UInt32) =>
+        [BitVec.extractLsb' 0 8 w.toBitVec, BitVec.extractLsb' 8 8 w.toBitVec,
+          BitVec.extractLsb' 16 8 w.toBitVec, BitVec.extractLsb' 24 8 w.toBitVec]
 
 == theorem GooseAsm.ClampI16.clamp_i16_meets_code
 

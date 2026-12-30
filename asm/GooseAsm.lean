@@ -14,3 +14,4 @@ import GooseAsm.XorInto
 import GooseAsm.Words
 import GooseAsm.QuarterRound
 import GooseAsm.ChachaBlock
+import GooseAsm.Gen
