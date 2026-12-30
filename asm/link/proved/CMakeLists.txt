@@ -4,7 +4,10 @@
 # that the environment variable ASM_NASM names when the package is first
 # configured (goose-asm, say); and panic.c, the C runtime's routines the
 # division's files call on a zero divisor and the indexing files on an index
-# out of bounds. x86-64 Linux only.
+# out of bounds. x86-64 Linux only. text/chacha20 holds goose-goose's seven
+# files of ChaCha20's benchmark (quarter_round.asm proved, the others
+# assembled for the byte check); its qr_step.asm is gg_qr_step_3, not
+# text/qr_step's gg_qr_step_1.
 cmake_minimum_required(VERSION 3.20)
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"))
     message(FATAL_ERROR "the proved files are x86-64 System V code: link them on x86-64 Linux")
@@ -18,7 +21,7 @@ set(files ../../text/add3.asm)
 # is, its names its own: main.goose's externs are the files' symbols, and the
 # names they call outside them are the C runtime's routines in panic.c.
 set(text ${CMAKE_CURRENT_SOURCE_DIR}/../../text)
-foreach(dir qr_step well_known_port clamp_i16 absdiff_u32 hash_rounds grid_cell fnv1a xor_into)
+foreach(dir qr_step well_known_port clamp_i16 absdiff_u32 hash_rounds grid_cell fnv1a xor_into chacha20)
     file(STRINGS ${text}/${dir}/MANIFEST entries)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${text}/${dir}/MANIFEST)
     foreach(entry ${entries})

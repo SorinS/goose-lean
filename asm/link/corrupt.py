@@ -14,7 +14,11 @@ line each patch must be blamed on is found in the NASM file by its text:
   - one memory write: xor_into.asm's `xor [rdi+r8], r9b` (46 30 0c 07) becomes `or [rdi+r8], r9b`, its
     opcode changed;
   - one bounds check: xor_into.asm's `jae .Lbounds` after `cmp r8, rcx` (49 39 c8 73) becomes `jb`, the
-    panic taken where the index is in bounds.
+    panic taken where the index is in bounds;
+  - one array's bound: quarter_round.asm's `cmp r8, 16` (49 83 f8 10) compares with 17, an index of 16
+    let through;
+  - one store into an array: quarter_round.asm's `mov [rdi+rsi*4], r9d` (44 89 0c b7) writes
+    [rdi+rsi*8], its SIB byte's scale changed.
 
 For each, CHECK COPY ARG... must exit with 1 and print a FAIL line that names that file's line. Exits with 1
 if one does not.
@@ -121,6 +125,19 @@ def main():
         sys.exit("xor_into: no cmp r8, rcx; jae (49 39 c8 73) in its first 64 bytes")
     cases.append(("one bounds check: xor_into.asm's jae .Lbounds made jb", {i + 3: 0x72},
                   "xor_into/xor_into.asm", line_of(f"{text}/xor_into/xor_into.asm", r"\s*jae\s+\.Lbounds")))
+
+    a = sym("gg_quarter_round_2")
+    i = data.find(b"\x49\x83\xf8\x10", offset(a), offset(a) + 64)
+    if i < 0:
+        sys.exit("quarter_round: no cmp r8, 16 (49 83 f8 10) in its first 64 bytes")
+    cases.append(("one array's bound: quarter_round.asm's cmp r8, 16 made 17", {i + 3: 0x11},
+                  "chacha20/quarter_round.asm", line_of(f"{text}/chacha20/quarter_round.asm", r"\s*cmp\s+r8, 16")))
+    i = data.find(b"\x44\x89\x0c\xb7", offset(a), offset(a) + 128)
+    if i < 0:
+        sys.exit("quarter_round: no mov [rdi+rsi*4], r9d (44 89 0c b7) in its first 128 bytes")
+    cases.append(("one store into an array: quarter_round.asm's mov [rdi+rsi*4], r9d writes [rdi+rsi*8]",
+                  {i + 3: 0xf7}, "chacha20/quarter_round.asm",
+                  line_of(f"{text}/chacha20/quarter_round.asm", r"\s*mov\s+\[rdi\+rsi\*4\], r9d")))
 
     status = 0
     with tempfile.TemporaryDirectory() as tmp:

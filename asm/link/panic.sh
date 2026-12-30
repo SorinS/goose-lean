@@ -6,8 +6,9 @@
 # PROGRAM divide-by-zero grid_cell calls grid_cell.asm with a zero width,
 # PROGRAM divide-by-zero grid_cell_at calls grid_cell_at.asm, into which
 # goose-goose inlined grid_cell's division, and PROGRAM index-out-of-bounds
-# xor_into calls xor_into.asm with a src shorter than its dst; each must end
-# that way, with nothing on stdout. PROGRAM is the command that runs
+# xor_into calls xor_into.asm with a src shorter than its dst, and PROGRAM
+# index-out-of-bounds quarter_round calls quarter_round.asm with an index of
+# 16; each must end that way, with nothing on stdout. PROGRAM is the command that runs
 # main.goose's program: ./t, or goose run main.goose --, which notes on
 # stderr first that it builds the package ("building the package ..."): the
 # compiler's lines, not the program's.
@@ -36,4 +37,5 @@ for which in grid_cell grid_cell_at; do
     panic divide-by-zero $which "division by zero" "a zero width" "$@"
 done
 panic index-out-of-bounds xor_into "array index out of bounds" "a src shorter than its dst" "$@"
+panic index-out-of-bounds quarter_round "array index out of bounds" "an index of 16" "$@"
 exit $status
