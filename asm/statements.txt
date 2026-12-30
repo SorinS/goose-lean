@@ -259,11 +259,12 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.AbsdiffU32.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.AbsdiffU32.absC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.AbsdiffU32.code := GooseAsm.AbsdiffU32.text.fn.absdiff_u32, read by asm_text_nasm from text/absdiff_u32/MANIFEST, sha256 cfc6921645390735a25dd872408845861984302052a72d64872f36d968ea75ff
-    fa5e6e05bce6b58c5f796a0c1486e9dcd13473b4c4524f340a00d7e0a6d3bee6  absdiff_u32.asm
+        X86WP.Mech.Contract.Meets GooseAsm.AbsdiffU32.absC 0
+          (Kraken.Labels.label! "gg_absdiff_u32_1")
+  code: GooseAsm.AbsdiffU32.code := GooseAsm.AbsdiffU32.text.fn.absdiff_u32, read by asm_text_nasm from text/absdiff_u32/MANIFEST, sha256 bcf62130cb928b0faeaf61bcf01446c72a2402bdf29721191145ed426a4cfd02
+    620e8fd160e92b0352c3c83ee9b20ccd71929ff85dc0361fa3e30801a439d631  absdiff_u32.asm
     ⸨prog|
-      gg_function_1:
+      gg_absdiff_u32_1:
       movl %esi, %edx
       subl %edi, %edx
       movl %edi, %eax
@@ -271,7 +272,7 @@ def Hiss.Res : Type → Type :=
       cmpl %esi, %edi
       cmovb %edx, %eax
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_absdiff_u32_1, stack reservation 0
   contract: GooseAsm.AbsdiffU32.absC : X86WP.Mech.Contract GooseAsm.AbsdiffU32.Args
     ghost: structure GooseAsm.AbsdiffU32.Args
       a : UInt32
@@ -340,18 +341,18 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.ClampI16.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.ClampI16.clampC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.ClampI16.code := GooseAsm.ClampI16.text.fn.clamp_i16, read by asm_text_nasm from text/clamp_i16/MANIFEST, sha256 cc1382a2e25c875b388b4ea880358ea4e85b41f8438d410969756f6d62fda6e1
-    b71978f7ad29f229f97f003ebfc38717eb69f6910c92ee0498082429a371591b  clamp_i16.asm
+        X86WP.Mech.Contract.Meets GooseAsm.ClampI16.clampC 0 (Kraken.Labels.label! "gg_clamp_i16_1")
+  code: GooseAsm.ClampI16.code := GooseAsm.ClampI16.text.fn.clamp_i16, read by asm_text_nasm from text/clamp_i16/MANIFEST, sha256 444989f8ba2d0cb3f51cd4d0b3b79befe4deeba1a844b5fb634a9502ef12e258
+    c0e77d1d106f5435d12326c4c76cf474086e6be83430ba55e6a664b2f03f37f3  clamp_i16.asm
     ⸨prog|
-      gg_function_1:
+      gg_clamp_i16_1:
       cmpl %edx, %edi
       cmovle %edi, %edx
       cmpl %esi, %edi
       cmovl %esi, %edx
       movl %edx, %eax
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_clamp_i16_1, stack reservation 0
   contract: GooseAsm.ClampI16.clampC : X86WP.Mech.Contract GooseAsm.ClampI16.Args
     ghost: structure GooseAsm.ClampI16.Args
       x : Int16
@@ -390,26 +391,26 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.Fnv1a.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.Fnv1a.fnvC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.Fnv1a.code := GooseAsm.Fnv1a.text.fn.fnv1a, read by asm_text_nasm from text/fnv1a/MANIFEST, sha256 06dc0e9b50e98de2de5444659343cb950136ee61f4c663c60a24431c8aa0c509
-    7f4f955010bc1f7a253f5775810ca8484258f947c9fa48b3bcddee7b0c013f3a  fnv1a.asm
+        X86WP.Mech.Contract.Meets GooseAsm.Fnv1a.fnvC 0 (Kraken.Labels.label! "gg_fnv1a_1")
+  code: GooseAsm.Fnv1a.code := GooseAsm.Fnv1a.text.fn.fnv1a, read by asm_text_nasm from text/fnv1a/MANIFEST, sha256 7b1dfcbc3e50805bf12b65c199310b81d9079ffe27fb92386df81adc3c881a8a
+    d34a3249da5596bf4b57d8bddac4ce72e3f3025736258897fa1fe88a77b3af73  fnv1a.asm
     ⸨prog|
-      gg_function_1:
+      gg_fnv1a_1:
       movq $-3750763034362895579, %rax
       xorl %edx, %edx
       testq %rsi, %rsi
-      jle gg_function_1.L3
-      gg_function_1.L1:
+      jle gg_fnv1a_1.L3
+      gg_fnv1a_1.L1:
       movq $1099511628211, %r8
       movzbl (%rdi, %rdx), %r9d
       xorq %r9, %rax
       imulq %r8, %rax
       addq $1, %rdx
       cmpq %rsi, %rdx
-      jl gg_function_1.L1
-      gg_function_1.L3:
+      jl gg_fnv1a_1.L1
+      gg_fnv1a_1.L3:
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_fnv1a_1, stack reservation 0
   contract: GooseAsm.Fnv1a.fnvC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.Fnv1a.Args
     ghost: structure GooseAsm.Fnv1a.Args
       data : Array UInt8
@@ -458,15 +459,15 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.GridCell.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.GridCell.cellC 16 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.GridCell.code := GooseAsm.GridCell.text.fn.grid_cell, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9
-    6f636a2fdc25a233aa8ad24077813ce5fe79899349703bef7fb50eb98a78b86e  grid_cell.asm
-    76a7d1fe09fe75343d94e91f8fa259a5657afd00c63c44900d2f0a118b81cfb5  grid_cell_at.asm
+        X86WP.Mech.Contract.Meets GooseAsm.GridCell.cellC 16 (Kraken.Labels.label! "gg_grid_cell_1")
+  code: GooseAsm.GridCell.code := GooseAsm.GridCell.text.fn.grid_cell, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 42e4539ea396aecb518c16d75c7a5ada53453bcdcec4c41088efe66f8313243a
+    99d57bb566d8718a48a433b727dfe456515ddf280ee9a4df4a134fc84e0af4c9  grid_cell.asm
+    12d6ac072459d2368303c7eb3717d71a26b9f8b09ed41b62705fc231aed56666  grid_cell_at.asm
     called outside the files: gg_asm_division_by_zero
     ⸨prog|
-      gg_function_1:
+      gg_grid_cell_1:
       testl %esi, %esi
-      jz gg_function_1.Lpanic
+      jz gg_grid_cell_1.Lpanic
       movl %edi, %eax
       xorl %edx, %edx
       divl %esi
@@ -489,10 +490,10 @@ def Hiss.Res : Type → Type :=
       nop
       nop
       nop
-      gg_function_1.Lpanic:
+      gg_grid_cell_1.Lpanic:
       subq $8, %rsp
       call gg_asm_division_by_zero⸩
-  entry: label gg_function_1, stack reservation 16
+  entry: label gg_grid_cell_1, stack reservation 16
   contract: GooseAsm.GridCell.cellC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.GridCell.Args
     ghost: structure GooseAsm.GridCell.Args
       i : UInt32
@@ -536,16 +537,17 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.GridCellAt.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.GridCellAt.atC 16 (Kraken.Labels.label! "gg_function_2")
-  code: GooseAsm.GridCellAt.code := GooseAsm.GridCell.text.fn.grid_cell_at, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9
-    6f636a2fdc25a233aa8ad24077813ce5fe79899349703bef7fb50eb98a78b86e  grid_cell.asm
-    76a7d1fe09fe75343d94e91f8fa259a5657afd00c63c44900d2f0a118b81cfb5  grid_cell_at.asm
+        X86WP.Mech.Contract.Meets GooseAsm.GridCellAt.atC 16
+          (Kraken.Labels.label! "gg_grid_cell_at_2")
+  code: GooseAsm.GridCellAt.code := GooseAsm.GridCell.text.fn.grid_cell_at, read by asm_text_nasm_open from text/grid_cell/MANIFEST, sha256 42e4539ea396aecb518c16d75c7a5ada53453bcdcec4c41088efe66f8313243a
+    99d57bb566d8718a48a433b727dfe456515ddf280ee9a4df4a134fc84e0af4c9  grid_cell.asm
+    12d6ac072459d2368303c7eb3717d71a26b9f8b09ed41b62705fc231aed56666  grid_cell_at.asm
     called outside the files: gg_asm_division_by_zero
     ⸨prog|
-      gg_function_2:
+      gg_grid_cell_at_2:
       movq %rdx, %r8
       testl %esi, %esi
-      jz gg_function_2.Lpanic
+      jz gg_grid_cell_at_2.Lpanic
       movl %edi, %eax
       xorl %edx, %edx
       divl %esi
@@ -563,10 +565,10 @@ def Hiss.Res : Type → Type :=
       nop
       nop
       nop
-      gg_function_2.Lpanic:
+      gg_grid_cell_at_2.Lpanic:
       subq $8, %rsp
       call gg_asm_division_by_zero⸩
-  entry: label gg_function_2, stack reservation 16
+  entry: label gg_grid_cell_at_2, stack reservation 16
   contract: GooseAsm.GridCellAt.atC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.GridCellAt.Args
     ghost: structure GooseAsm.GridCellAt.Args
       i : UInt32
@@ -611,24 +613,24 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.HashRounds.code k →
         X86WP.Mech.Contract.Meets GooseAsm.HashRounds.roundsC 0
-          (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.HashRounds.code := GooseAsm.HashRounds.text.fn.hash_rounds, read by asm_text_nasm from text/hash_rounds/MANIFEST, sha256 1289fa000ddc47104c8a66b0228ebc3e69cb9c081c54ed4ca1911e466477ce7f
-    bdc03aca33d63667ed07d75e66766dc007faf276c6c4f28ea3165cc5ea961080  hash_rounds.asm
+          (Kraken.Labels.label! "gg_hash_rounds_1")
+  code: GooseAsm.HashRounds.code := GooseAsm.HashRounds.text.fn.hash_rounds, read by asm_text_nasm from text/hash_rounds/MANIFEST, sha256 17c420d0c81b940d5053e15bad644313c10b3238ff354eb136457f475640a62b
+    0ca0f7e713d765456589fdf064dfd0f4120a8ade049f945c28cf5bebbebb8cc3  hash_rounds.asm
     ⸨prog|
-      gg_function_1:
+      gg_hash_rounds_1:
       movq %rsi, %rax
       testq %rdi, %rdi
-      jz gg_function_1.L3
-      gg_function_1.L1:
+      jz gg_hash_rounds_1.L3
+      gg_hash_rounds_1.L1:
       movq %rax, %rdx
       shlq $5, %rdx
       subq %rax, %rdx
       lea 7(%rdx), %rax
       addq $-1, %rdi
-      jnz gg_function_1.L1
-      gg_function_1.L3:
+      jnz gg_hash_rounds_1.L1
+      gg_hash_rounds_1.L3:
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_hash_rounds_1, stack reservation 0
   contract: GooseAsm.HashRounds.roundsC : X86WP.Mech.Contract GooseAsm.HashRounds.Args
     ghost: structure GooseAsm.HashRounds.Args
       n : UInt64
@@ -673,16 +675,16 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.QrStep.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.QrStep.qrC 0 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.QrStep.code := GooseAsm.QrStep.text.fn.qr_step, read by asm_text_nasm from text/qr_step/MANIFEST, sha256 2b09709a00983f21b21f2905531558aecc0e3d8233aa7f56fc26b2ae1e30d05e
-    01135de7eed06cb03de3d9f9122728f7f2ae42a9961958b02477d7a50964f1f0  qr_step.asm
+        X86WP.Mech.Contract.Meets GooseAsm.QrStep.qrC 0 (Kraken.Labels.label! "gg_qr_step_1")
+  code: GooseAsm.QrStep.code := GooseAsm.QrStep.text.fn.qr_step, read by asm_text_nasm from text/qr_step/MANIFEST, sha256 5396a63458d0fbdfcc6f652f5dd3c687589a73659b5bc505069429a3aa62761e
+    5af5b5365ba001a1c82d2d84b8eb6e18887ed73230d27a670fc4e09b0c09372b  qr_step.asm
     ⸨prog|
-      gg_function_1:
+      gg_qr_step_1:
       lea (%rdi, %rsi), %eax
       xorl %edx, %eax
       roll $16, %eax
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_qr_step_1, stack reservation 0
   contract: GooseAsm.QrStep.qrC : X86WP.Mech.Contract GooseAsm.QrStep.Args
     ghost: structure GooseAsm.QrStep.Args
       a : UInt32
@@ -724,16 +726,16 @@ def Hiss.Res : Type → Type :=
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.WellKnownPort.code k →
         X86WP.Mech.Contract.Meets GooseAsm.WellKnownPort.wkpC 0
-          (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.WellKnownPort.code := GooseAsm.WellKnownPort.text.fn.well_known_port, read by asm_text_nasm from text/well_known_port/MANIFEST, sha256 5b612ce88533c28220f075532e046da464d68208ae2661db3f26e46d29fb200d
-    3bfe6c3a32bf684b249c2e1ee670ea4101663372471f79aba78205119ed51bd9  well_known_port.asm
+          (Kraken.Labels.label! "gg_well_known_port_1")
+  code: GooseAsm.WellKnownPort.code := GooseAsm.WellKnownPort.text.fn.well_known_port, read by asm_text_nasm from text/well_known_port/MANIFEST, sha256 199347634820696c779b494670762802020a22c0cbff3dc2d7c9b683d464d5a5
+    33bd7c5b219ae5f9322e586d61e84879dd371b61eeb1ff5495d4f2d0390c9e71  well_known_port.asm
     ⸨prog|
-      gg_function_1:
+      gg_well_known_port_1:
       xorl %eax, %eax
       cmpl $1024, %edi
       setb %al
       ret⸩
-  entry: label gg_function_1, stack reservation 0
+  entry: label gg_well_known_port_1, stack reservation 0
   contract: GooseAsm.WellKnownPort.wkpC : X86WP.Mech.Contract GooseAsm.WellKnownPort.Args
     ghost: structure GooseAsm.WellKnownPort.Args
       port : UInt16
@@ -767,24 +769,24 @@ def Hiss.Res : Type → Type :=
   type:
     ∀ [inst : X86WP.XHost] {k : Nat},
       X86WP.XInfixAt GooseAsm.XorInto.code k →
-        X86WP.Mech.Contract.Meets GooseAsm.XorInto.xorC 16 (Kraken.Labels.label! "gg_function_1")
-  code: GooseAsm.XorInto.code := GooseAsm.XorInto.text.fn.xor_into, read by asm_text_nasm_open from text/xor_into/MANIFEST, sha256 4d0ada3d64872590f03f8b6e409a8ad848f243f3aa1d09b8a710a719bae00351
-    c8af38dd400c959af1b238e2295b37d5bc2e9153418eb62475220c2a56c75377  xor_into.asm
+        X86WP.Mech.Contract.Meets GooseAsm.XorInto.xorC 16 (Kraken.Labels.label! "gg_xor_into_1")
+  code: GooseAsm.XorInto.code := GooseAsm.XorInto.text.fn.xor_into, read by asm_text_nasm_open from text/xor_into/MANIFEST, sha256 d4d10846446cf81d0929811003191e0f134cf0be7b7ad3854c92ee19a3363980
+    4a59d07ddac763209c2350cda70978dc8a4f87951bc4d2364a853c7f49decc9d  xor_into.asm
     called outside the files: gg_asm_index_out_of_bounds
     ⸨prog|
-      gg_function_1:
+      gg_xor_into_1:
       xorl %r8d, %r8d
       testq %rsi, %rsi
-      jle gg_function_1.L3
-      gg_function_1.L1:
+      jle gg_xor_into_1.L3
+      gg_xor_into_1.L1:
       cmpq %rcx, %r8
-      jae gg_function_1.Lbounds
+      jae gg_xor_into_1.Lbounds
       movzbl (%rdx, %r8), %r9d
       xorb %r9b, (%rdi, %r8)
       addq $1, %r8
       cmpq %rsi, %r8
-      jl gg_function_1.L1
-      gg_function_1.L3:
+      jl gg_xor_into_1.L1
+      gg_xor_into_1.L3:
       nop
       ret
       nop
@@ -802,10 +804,10 @@ def Hiss.Res : Type → Type :=
       nop
       nop
       nop
-      gg_function_1.Lbounds:
+      gg_xor_into_1.Lbounds:
       subq $8, %rsp
       call gg_asm_index_out_of_bounds⸩
-  entry: label gg_function_1, stack reservation 16
+  entry: label gg_xor_into_1, stack reservation 16
   contract: GooseAsm.XorInto.xorC : [X86WP.XHost] → X86WP.Mech.Contract GooseAsm.XorInto.Args
     ghost: structure GooseAsm.XorInto.Args
       dst : Array UInt8

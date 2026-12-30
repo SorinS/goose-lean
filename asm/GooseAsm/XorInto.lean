@@ -18,7 +18,7 @@ dst[i] ^ src[i]; }`, as ChaCha20 xors its keystream into the message: a store pe
 a read of `src`, and `src[i]`'s bounds check, which panics where `src` is shorter than `dst`. Two tools
 read that same file:
 
-- goose-goose's assembly backend (B2.4, with `--all`: its eligibility rule keeps every loop in C)
+- goose-goose's assembly backend (B2.5, with `--all`: its loop rule keeps a loop over memory in C)
   compiled it to `text/xor_into/xor_into.asm`. The slices arrive as goose's C passes two `gg_slice {
   void *data; int64_t len; }`, `dst` in `rdi` and `rsi`, `src` in `rdx` and `rcx`; the loop counts an
   index up in `r8`, rotated, its test at the bottom and a copy before it, both signed as the C's
@@ -28,7 +28,7 @@ read that same file:
   `src[i]`'s:
 
   ```
-  gg_function_1:  xor r8d, r8d                 ; i = 0
+  gg_xor_into_1:  xor r8d, r8d                 ; i = 0
                   test rsi, rsi                ; no trip for an empty dst
                   jle .L3
   .L1:            cmp r8, rcx                  ; src[i]'s bounds check
@@ -74,13 +74,13 @@ Goose source's own line says which slice the function writes).
 calls whose `dst` overlaps no other argument. That is what hiss's translation means (each slice a
 value, `src` read as it was at the call), and what Goose's `distinct` promises (`dst: distinct u8[:]`,
 spec §7.1, checked at every Goose call). The source does not write `distinct`, which goose v2026.6,
-hiss 0.7.0+dev and goose-goose 3d553ef do not take, and Goose lets a `u8[:]` and a `const u8[:]`
+hiss 0.7.0+dev and goose-goose 24fd64d do not take, and Goose lets a `u8[:]` and a `const u8[:]`
 overlap (§11.3), so a Goose program may call `xor_into` on overlapping slices; there, Goose (as the
 code) xors byte by byte and may read a byte of `src` that an earlier trip wrote, which hiss's value
 does not: this theorem says nothing about such a call.
 
 **The proof** cuts the loop at its head, a cut for each number of trips done (`Cut.loop i` at
-`gg_function_1.L1`), and at the return (`Cut.done` at `gg_function_1.L3`). At `.loop i`: `i <
+`gg_xor_into_1.L1`), and at the return (`Cut.done` at `gg_xor_into_1.L3`). At `.loop i`: `i <
 dst.size`, `i ≤ src.size` (every trip so far passed its check), `r8` is `i` as a number, and memory
 holds `dst` after `i` trips at `rdi` and `src` at `rdx`; the measure is the trips to go. In a trip,
 `xrun` steps the bounds check and stops at the load of `src[i]`, whose bound it cannot see: the
@@ -102,12 +102,12 @@ namespace GooseAsm.XorInto
 -- The file calls one function outside it, the C runtime's panic routine for an index out of bounds,
 -- which only `asm_text_nasm_open` admits, and only as named here. Its `%line` line is an empty line
 -- to the reader.
-asm_text_nasm_open text from "../text/xor_into/MANIFEST" sha256 "4d0ada3d64872590f03f8b6e409a8ad848f243f3aa1d09b8a710a719bae00351" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_index_out_of_bounds"]
+asm_text_nasm_open text from "../text/xor_into/MANIFEST" sha256 "d4d10846446cf81d0929811003191e0f134cf0be7b7ad3854c92ee19a3363980" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_index_out_of_bounds"]
 
 /-- The code the proof is about: the emitted file, as `asm_text_nasm_open` declared it. -/
 abbrev code : Program := text.fn.xor_into
 
--- The same code as its blocks, at `gg_function_1`, `.L1`, `.L3` and `.Lbounds`, for X86WP's tactics
+-- The same code as its blocks, at `gg_xor_into_1`, `.L1`, `.L3` and `.Lbounds`, for X86WP's tactics
 -- to follow the jumps into; `blocks.code_eq` shows they are the file's program.
 asm_blocks blocks of text.fn.xor_into
 
@@ -336,7 +336,7 @@ inductive Cut | entry | loop (i : Nat) | done
 writable, for the panic path); the measure is the trips to go. At `.done`: every trip done, within
 `src`, so `dst` holds hiss's value. -/
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1" | .loop _ => "gg_function_1.L1" | .done => "gg_function_1.L3"
+  lab | .entry => "gg_xor_into_1" | .loop _ => "gg_xor_into_1.L1" | .done => "gg_xor_into_1.L3"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         s.regs.rdi = t.regs.rdi ∧ s.regs.rdx = t.regs.rdx ∧ xorC.args x s ∧ xorC.acc x s ∧
@@ -512,7 +512,7 @@ theorem r_done {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : I
 placement `k`: where `src` is as long as `dst` at least, it returns with `dst` holding hiss's value;
 where it is shorter, it enters the panic routine, and hiss's `xor_into` is `.outOfBounds`. -/
 theorem xor_into_meets_code {k : Nat} (hk : XInfixAt code k) :
-    xorC.Meets 16 (Kraken.Labels.label! "gg_function_1") := by
+    xorC.Meets 16 (Kraken.Labels.label! "gg_xor_into_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨hal, hdf, _⟩ := hcall

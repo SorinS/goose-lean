@@ -68,7 +68,7 @@ theorem atC_post (x : Args) (t s : MachineData) : atC.post x t s = emp := rfl
 inductive Cut | entry
 
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_2"
+  lab | .entry => "gg_grid_cell_at_2"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         atC.args x s ∧ atC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8 ∧ Kraken.X64.Stack.EntryAligned s ∧
@@ -163,7 +163,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
 placement `k`: it returns hiss's value, or, when hiss's `grid_cell_at` is `.divByZero`, enters the
 panic routine. -/
 theorem grid_cell_at_meets_code {k : Nat} (hk : XInfixAt code k) :
-    atC.Meets 16 (Kraken.Labels.label! "gg_function_2") := by
+    atC.Meets 16 (Kraken.Labels.label! "gg_grid_cell_at_2") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨hal, hdf, _⟩ := hcall

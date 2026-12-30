@@ -1,8 +1,8 @@
 ; goose-goose: grid_cell(u32, u32) -> u32, line 6, specialization 1
 section .text
-global gg_function_1
+global gg_grid_cell_1
 extern gg_asm_division_by_zero
-gg_function_1:
+gg_grid_cell_1:
 %line 7+0 asm/text/grid_cell/grid_cell.goose
 	test	esi, esi
 	je	.Lpanic

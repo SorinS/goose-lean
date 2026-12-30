@@ -12,7 +12,7 @@ import GooseAsm.Div
 `text/grid_cell/grid_cell.goose` packs the row and the column of cell `i` of a grid `width` columns
 wide into one `u32`, `(i / width) << 16 | i % width`. Two tools read that same file:
 
-- goose-goose's assembly backend (B2.2's division; the file is B2.4's, 3d553ef) compiled
+- goose-goose's assembly backend (B2.2's division; the file is B2.5's, 24fd64d) compiled
   `grid_cell` to `text/grid_cell/grid_cell.asm`: `test esi, esi` and `je .Lpanic`, then `mov eax,
   edi`, `xor edx, edx` and one `div esi` for both the quotient (`eax`) and the remainder (`edx`),
   `shl eax, 16`, `or eax, edx`, a `nop` and `ret`. Fifteen `nop`s after the `ret` start the cold
@@ -46,7 +46,7 @@ namespace GooseAsm.GridCell
 -- on each instruction's AT&T spelling, Kraken's parser, which must agree; pinned by its SHA-256 and
 -- checked against the allowed instruction forms. The files call one function outside them, the C
 -- runtime's panic routine, which only `asm_text_nasm_open` admits, and only as named here.
-asm_text_nasm_open text from "../text/grid_cell/MANIFEST" sha256 "b15ee4416c0a2578d0fd7c0b6d5b56c4330f2e71fc20bbd874a82d76bc6a10d9" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_division_by_zero"]
+asm_text_nasm_open text from "../text/grid_cell/MANIFEST" sha256 "42e4539ea396aecb518c16d75c7a5ada53453bcdcec4c41088efe66f8313243a" allowed "../text/allowed-instructions.tsv" outside ["gg_asm_division_by_zero"]
 
 /-- The code the proof is about: grid_cell.asm, as `asm_text_nasm_open` declared it. -/
 abbrev code : Program := text.fn.grid_cell
@@ -81,7 +81,7 @@ theorem cellC_post (x : Args) (t s : MachineData) : cellC.post x t s = emp := rf
 inductive Cut | entry
 
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1"
+  lab | .entry => "gg_grid_cell_1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         cellC.args x s ∧ cellC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8 ∧ Kraken.X64.Stack.EntryAligned s ∧
@@ -191,7 +191,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
 placement `k`: it returns hiss's value, or, when hiss's `grid_cell` is `.divByZero`, enters the
 panic routine. -/
 theorem grid_cell_meets_code {k : Nat} (hk : XInfixAt code k) :
-    cellC.Meets 16 (Kraken.Labels.label! "gg_function_1") := by
+    cellC.Meets 16 (Kraken.Labels.label! "gg_grid_cell_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨hal, hdf, _⟩ := hcall

@@ -12,12 +12,12 @@ import GooseAsm.Range
 `text/hash_rounds/hash_rounds.goose` advances `h` by `n` rounds of `h * 31 + 7` with `for i in 0..n`,
 a loop whose body never reads its binding. Two tools read that same file:
 
-- goose-goose's assembly backend (B2.4, with `--all`: its eligibility rule keeps every loop in C)
+- goose-goose's assembly backend (B2.5, with `--all`: its loop rule keeps a loop this short in C)
   compiled it to `text/hash_rounds/hash_rounds.asm`, the loop counted down to 0 as B2.4 lays out such
   a loop, rotated, its test at the bottom and a copy before it:
 
   ```
-  gg_function_1:  mov rax, rsi        ; r = h
+  gg_hash_rounds_1:  mov rax, rsi        ; r = h
                   test rdi, rdi       ; no round at all for n = 0
                   je .L3
   .L1:            mov rdx, rax        ; a round: (r << 5) - r + 7
@@ -67,12 +67,12 @@ namespace GooseAsm.HashRounds
 -- when this module is built by Graken's NASM reader and, on each instruction's AT&T spelling,
 -- Kraken's parser, which must agree; pinned by its SHA-256 and checked against the allowed
 -- instruction forms. Its `%line` line is an empty line to the reader.
-asm_text_nasm text from "../text/hash_rounds/MANIFEST" sha256 "1289fa000ddc47104c8a66b0228ebc3e69cb9c081c54ed4ca1911e466477ce7f" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/hash_rounds/MANIFEST" sha256 "17c420d0c81b940d5053e15bad644313c10b3238ff354eb136457f475640a62b" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof is about: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.hash_rounds
 
--- The same code as its three blocks, at `gg_function_1`, `.L1` and `.L3`, for X86WP's tactics to
+-- The same code as its three blocks, at `gg_hash_rounds_1`, `.L1` and `.L3`, for X86WP's tactics to
 -- follow the jumps into; `blocks.code_eq` shows they are the file's program.
 asm_blocks blocks of text.fn.hash_rounds
 
@@ -126,7 +126,7 @@ inductive Cut | entry | loop (i : Nat)
 `round` repeated `i` times in `rax`, the rest as the entry left it; the measure is the rounds to
 go. -/
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1" | .loop _ => "gg_function_1.L1"
+  lab | .entry => "gg_hash_rounds_1" | .loop _ => "gg_hash_rounds_1.L1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         roundsC.args x s ∧ roundsC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -216,7 +216,7 @@ theorem r_loop {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : I
 /-- **The emitted `hash_rounds` meets its contract** on every host that holds its code, at every
 placement `k`. -/
 theorem hash_rounds_meets_code {k : Nat} (hk : XInfixAt code k) :
-    roundsC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    roundsC.Meets 0 (Kraken.Labels.label! "gg_hash_rounds_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

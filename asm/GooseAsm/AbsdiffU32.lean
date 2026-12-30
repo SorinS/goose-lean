@@ -31,7 +31,7 @@ namespace GooseAsm.AbsdiffU32
 -- goose-goose emitted it, read when this module is built by Graken's NASM
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/absdiff_u32/MANIFEST" sha256 "cfc6921645390735a25dd872408845861984302052a72d64872f36d968ea75ff" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/absdiff_u32/MANIFEST" sha256 "bcf62130cb928b0faeaf61bcf01446c72a2402bdf29721191145ed426a4cfd02" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.absdiff_u32
@@ -61,7 +61,7 @@ theorem absC_post (x : Args) (t s : MachineData) : absC.post x t s = emp := rfl
 inductive Cut | entry
 
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1"
+  lab | .entry => "gg_absdiff_u32_1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         absC.args x s ∧ absC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -116,7 +116,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
 /-- **The emitted `absdiff_u32` meets its contract** on every host that holds its
 code, at every placement `k`. -/
 theorem absdiff_u32_meets_code {k : Nat} (hk : XInfixAt code k) :
-    absC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    absC.Meets 0 (Kraken.Labels.label! "gg_absdiff_u32_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

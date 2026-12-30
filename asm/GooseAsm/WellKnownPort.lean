@@ -34,7 +34,7 @@ namespace GooseAsm.WellKnownPort
 -- goose-goose emitted it, read when this module is built by Graken's NASM
 -- reader and, on each instruction's AT&T spelling, Kraken's parser, which must
 -- agree; pinned by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/well_known_port/MANIFEST" sha256 "5b612ce88533c28220f075532e046da464d68208ae2661db3f26e46d29fb200d" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/well_known_port/MANIFEST" sha256 "199347634820696c779b494670762802020a22c0cbff3dc2d7c9b683d464d5a5" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.well_known_port
@@ -64,7 +64,7 @@ theorem wkpC_post (x : Args) (t s : MachineData) : wkpC.post x t s = emp := rfl
 inductive Cut | entry
 
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1"
+  lab | .entry => "gg_well_known_port_1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         wkpC.args x s ∧ wkpC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -118,7 +118,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
 /-- **The emitted `well_known_port` meets its contract** on every host that holds
 its code, at every placement `k`. -/
 theorem well_known_port_meets_code {k : Nat} (hk : XInfixAt code k) :
-    wkpC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    wkpC.Meets 0 (Kraken.Labels.label! "gg_well_known_port_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

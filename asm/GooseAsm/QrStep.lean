@@ -12,7 +12,7 @@ import GooseAsm.Spec.QrStep
 Two tools read that same file:
 
 - goose-goose's assembly backend compiled it to `text/qr_step/qr_step.asm`,
-  NASM text (`-o out.c -s dir`, which named the file `gg_function_1.asm`);
+  NASM text (`-o out.c -s dir`, which named the file `gg_qr_step_1.asm`);
 - hiss translated it to `GooseAsm/Spec/QrStep.lean`, the specification.
 
 `qr_step_meets_code` proves the emitted code meets the SysV contract whose
@@ -32,7 +32,7 @@ namespace GooseAsm.QrStep
 -- emitted it, read when this module is built by Graken's NASM reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "2b09709a00983f21b21f2905531558aecc0e3d8233aa7f56fc26b2ae1e30d05e" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/qr_step/MANIFEST" sha256 "5396a63458d0fbdfcc6f652f5dd3c687589a73659b5bc505069429a3aa62761e" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.qr_step
@@ -64,7 +64,7 @@ theorem qrC_post (x : Args) (t s : MachineData) : qrC.post x t s = emp := rfl
 inductive Cut | entry
 
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1"
+  lab | .entry => "gg_qr_step_1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         qrC.args x s ∧ qrC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -122,7 +122,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : 
 /-- **The emitted `qr_step` meets its contract** on every host that holds its
 code, at every placement `k`. -/
 theorem qr_step_meets_code {k : Nat} (hk : XInfixAt code k) :
-    qrC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    qrC.Meets 0 (Kraken.Labels.label! "gg_qr_step_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

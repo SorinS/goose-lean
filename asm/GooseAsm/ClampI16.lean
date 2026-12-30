@@ -33,7 +33,7 @@ namespace GooseAsm.ClampI16
 -- emitted it, read when this module is built by Graken's NASM reader and, on
 -- each instruction's AT&T spelling, Kraken's parser, which must agree; pinned
 -- by its SHA-256 and checked against the allowed instruction forms.
-asm_text_nasm text from "../text/clamp_i16/MANIFEST" sha256 "cc1382a2e25c875b388b4ea880358ea4e85b41f8438d410969756f6d62fda6e1" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/clamp_i16/MANIFEST" sha256 "444989f8ba2d0cb3f51cd4d0b3b79befe4deeba1a844b5fb634a9502ef12e258" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof steps through: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.clamp_i16
@@ -68,7 +68,7 @@ theorem clampC_post (g : Args) (t s : MachineData) : clampC.post g t s = emp := 
 inductive Cut | entry
 
 def cuts (g : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1"
+  lab | .entry => "gg_clamp_i16_1"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         clampC.args g s ∧ clampC.acc g s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -133,7 +133,7 @@ theorem r_entry {k : Nat} (hk : XInfixAt code k) (g : Args) (R : SepProp) (ra : 
 /-- **The emitted `clamp_i16` meets its contract** on every host that holds its
 code, at every placement `k`. -/
 theorem clamp_i16_meets_code {k : Nat} (hk : XInfixAt code k) :
-    clampC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    clampC.Meets 0 (Kraken.Labels.label! "gg_clamp_i16_1") := by
   intro g R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

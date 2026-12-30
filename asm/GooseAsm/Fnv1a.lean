@@ -17,13 +17,13 @@ open Kraken.X64.Parser
 from the offset basis: a loop that reads each byte of its argument's memory once. Two tools read that
 same file:
 
-- goose-goose's assembly backend (B2.4, with `--all`: its eligibility rule keeps every loop in C)
+- goose-goose's assembly backend (B2.5, with `--all`: its loop rule keeps a loop over memory in C)
   compiled it to `text/fnv1a/fnv1a.asm`. The slice arrives as goose's C passes a `gg_slice { void
   *data; int64_t len; }`, the pointer in `rdi` and the length in `rsi`; the loop counts an index up in
   `rdx`, rotated, its test at the bottom and a copy before it, both signed, as the C's `int64_t` is:
 
   ```
-  gg_function_1:  mov rax, -3750763034362895579    ; h = the offset basis, 0xcbf29ce484222325
+  gg_fnv1a_1:  mov rax, -3750763034362895579    ; h = the offset basis, 0xcbf29ce484222325
                   xor edx, edx                     ; i = 0
                   test rsi, rsi                    ; no byte at all for a length of 0
                   jle .L3
@@ -52,8 +52,8 @@ reservation is 0. `res` is hiss's `fnv1a` of the elements in `rax`. The statemen
 shape exactly (`checkArgs`, `checkMemory` in `Statements.lean`).
 
 **The proof** cuts the loop at its head, a cut for each number of trips done (`Cut.loop i` at
-`gg_function_1.L1`), as `hash_rounds` does, and also at the return (`Cut.done` at
-`gg_function_1.L3`). At `.loop i`: `i < size`, `rdx` is `i` as a number, `rax` is `prefixHash data i`,
+`gg_fnv1a_1.L1`), as `hash_rounds` does, and also at the return (`Cut.done` at
+`gg_fnv1a_1.L3`). At `.loop i`: `i < size`, `rdx` is `i` as a number, `rax` is `prefixHash data i`,
 `rsi` the length, `rdi` the entry's pointer, and what the entry gave (`rsp`, the callee-saved
 registers, the direction flag) kept; the memory is the slice's bytes at `rdi`; the measure the trips to
 go. In a trip, `movzx` reads byte `i`: X86WP's `MemRd.of_bytesRO_in` (`X86WP.Rules.Window`, an
@@ -80,12 +80,12 @@ namespace GooseAsm.Fnv1a
 -- parser, which must agree; pinned by its SHA-256 and checked against the allowed instruction forms.
 -- Its `%line` line is an empty line to the reader.
 
-asm_text_nasm text from "../text/fnv1a/MANIFEST" sha256 "06dc0e9b50e98de2de5444659343cb950136ee61f4c663c60a24431c8aa0c509" allowed "../text/allowed-instructions.tsv"
+asm_text_nasm text from "../text/fnv1a/MANIFEST" sha256 "7b1dfcbc3e50805bf12b65c199310b81d9079ffe27fb92386df81adc3c881a8a" allowed "../text/allowed-instructions.tsv"
 
 /-- The code the proof is about: the emitted file, as `asm_text_nasm` declared it. -/
 abbrev code : Program := text.fn.fnv1a
 
--- The same code as its three blocks, at `gg_function_1`, `.L1` and `.L3`, for X86WP's tactics to
+-- The same code as its three blocks, at `gg_fnv1a_1`, `.L1` and `.L3`, for X86WP's tactics to
 -- follow the jumps into; `blocks.code_eq` shows they are the file's program.
 asm_blocks blocks of text.fn.fnv1a
 
@@ -203,7 +203,7 @@ inductive Cut | entry | loop (i : Nat) | done
 hash of the first `i` bytes in `rax`, the length in `rsi`, the slice's bytes at the entry's `rdi`, the
 rest as the entry left it; the measure is the trips to go. At `.done`: hiss's value in `rax`. -/
 def cuts (x : Args) (R : SepProp) (ra : Int64) (t : MachineData) : Cuts Cut where
-  lab | .entry => "gg_function_1" | .loop _ => "gg_function_1.L1" | .done => "gg_function_1.L3"
+  lab | .entry => "gg_fnv1a_1" | .loop _ => "gg_fnv1a_1.L1" | .done => "gg_fnv1a_1.L3"
   pre
     | .entry => fun s => s.regs.rsp = t.regs.rsp ∧ Kraken.X64.SysV.SavedRegs t s ∧ s.df = false ∧ Kept t s ∧
         s.regs.rdi = t.regs.rdi ∧ fnvC.args x s ∧ fnvC.acc x s ∧ RdOK s.regs.rsp.toBitVec 8
@@ -331,7 +331,7 @@ theorem r_done {k : Nat} (hk : XInfixAt code k) (x : Args) (R : SepProp) (ra : I
 /-- **The emitted `fnv1a` meets its contract** on every host that holds its code, at every placement
 `k`. -/
 theorem fnv1a_meets_code {k : Nat} (hk : XInfixAt code k) :
-    fnvC.Meets 0 (Kraken.Labels.label! "gg_function_1") := by
+    fnvC.Meets 0 (Kraken.Labels.label! "gg_fnv1a_1") := by
   intro x R ra t hcall hargs hacc hstk
   have hmem := sysv_call_heap (by lia) hcall
   obtain ⟨_, hdf, _⟩ := hcall

@@ -1,8 +1,8 @@
 ; goose-goose: xor_into([:]1, [:]1) -> void, line 6, specialization 1
 section .text
-global gg_function_1
+global gg_xor_into_1
 extern gg_asm_index_out_of_bounds
-gg_function_1:
+gg_xor_into_1:
 %line 7+0 asm/text/xor_into/xor_into.goose
 	xor	r8d, r8d
 	test	rsi, rsi
@@ -17,6 +17,7 @@ gg_function_1:
 	jl	.L1
 .L3:
 	nop
+%line 6+0 asm/text/xor_into/xor_into.goose
 	ret
 	nop
 	nop
