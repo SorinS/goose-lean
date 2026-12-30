@@ -46,10 +46,11 @@ each tool that needs it:
    function's symbol, so that neither the assembler nor the linker is
    trusted.
 
-nasm encodes every line of the ten files as written: Doppio's decoder, as
-the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at its
-default optimization and at `-O0`, back as the instruction the reader gives,
-and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
+nasm encodes every line of the seventeen files as written (the eleven the
+theorems are about, and the other six of `text/chacha20`): Doppio's decoder,
+as the pinned Graken extends it, reads each line's bytes, from nasm 3.02 at
+its default optimization and at `-O0`, back as the instruction the reader
+gives, and nasm 2.14.02 and goose-asm write the same bytes. A call of a function
 outside its file (a panic routine) is `e8` and a placeholder that the
 object leaves to the linker: its one
 relocation, `R_X86_64_PC32` against that function with addend -4, makes the
@@ -137,7 +138,7 @@ requires the call to land on the panic routine's symbol.
     no call. `mov r8, rdx` keeps `origin` where grid_cell's code, now its
     own, leaves it; then that code, `test`, `je .Lpanic`, `mov`, `xor`,
     `div`, `shl`, `or`; then `add eax, r8d` and `ret`; and grid_cell's
-    panic path at its own `.Lpanic` (`gg_function_2.Lpanic`).
+    panic path at its own `.Lpanic` (`gg_grid_cell_at_2.Lpanic`).
     `grid_cell_at_meets_code` steps through the whole tree as
     `grid_cell_meets_code` steps through `grid_cell`, with GridCell's lemmas
     about hiss's `grid_cell` (`grid_cell_ok`, `grid_cell_zero`): the return
@@ -189,7 +190,7 @@ requires the call to land on the panic routine's symbol.
   n.toNat - 0]` in `Id.run do`. `hash_rounds_meets_code`: hiss's
   `hash_rounds` is in `rax`, the arguments in the whole of `rdi` and
   `rsi`. The loop is cut at its head, a cut for each number of rounds done
-  (`Cut.loop i` at `gg_function_1.L1`); X86WP's fixpoint asks of each cut's
+  (`Cut.loop i` at `gg_hash_rounds_1.L1`); X86WP's fixpoint asks of each cut's
   region only that every run from it returns or reaches a cut with a
   smaller measure, so the proof is two regions, the entry's and the
   head's, and no induction of its own. At `.loop i`: `i < n`, `rdi` is `n
@@ -264,12 +265,55 @@ requires the call to land on the panic routine's symbol.
   `distinct` promises (`dst: distinct u8[:]`, goose's spec §7.1, checked at
   every Goose call: goose v2026.7-109 refuses `xor_into(buf[1..5],
   buf[0..4])` with it). The source cannot say `distinct` yet: goose v2026.6,
-  hiss 0.7.0+dev and goose-goose 3d553ef refuse it. Without it Goose lets a
+  hiss 0.7.0+dev and goose-goose 24fd64d refuse it. Without it Goose lets a
   `u8[:]` and a `const u8[:]` share storage (§11.3), and on overlapping
   slices Goose, as the code, xors byte by byte and may read a byte of `src`
   that an earlier trip wrote: `xor_into(buf[1..5], buf[0..4])` on `1 2 3 4 5`
   leaves `1 3 0 4 1`, where hiss's value would leave `1 3 1 7 1`. The theorem
   says nothing of such a call, and hiss's translation is not its meaning.
+- `GooseAsm/QuarterRound.lean`: B2.5's pilot, ChaCha20's quarter round over
+  its state, a `u32[16]` by reference, as goose-goose ships it. The source,
+  `text/chacha20/chacha20.goose`, is goose-goose's own ChaCha20 benchmark
+  (`tests/bench/chacha20.goose` at 24fd64d, byte for byte), whose seven
+  functions B2.5 moves to assembly with its default rules (and the same with
+  `--leaves`): `chacha_block`, `quarter_round`, and the B1 steps `qr_step`,
+  `qr_b12`, `qr_d8`, `qr_b7` and `add32`, one MANIFEST. `quarter_round(x:
+  u32[16]&, ia: i64, ib: i64, ic: i64, id: i64)` reads four words of the
+  state, runs RFC 8439's quarter round on them through the steps, and writes
+  the four back at the same indices. The state arrives as goose's C passes a
+  reference to a `u32[16]`, a pointer to its 64 bytes in `rdi` (the header's
+  `&64`), the indices in `rsi`, `rdx`, `rcx` and `r8`. goose-goose keeps
+  each index's bounds check, the C's `gg_index`, an unsigned compare with the
+  length 16 (a negative index fails too), all four before the first load:
+  `cmp rsi, 16` and `jae .Lbounds`, three times more; then `mov r9d,
+  [rdi+rsi*4]` and three more loads, the quarter round with its steps
+  inlined (twelve instructions: `add`, `xor`, `rol` by 16, 12, 8 and 7), the
+  four stores `mov [rdi+rsi*4], r9d` and the rest, and `ret`; at
+  `.Lbounds`, `sub rsp, 8` and `call gg_asm_index_out_of_bounds`. hiss
+  translates the state to an `Array UInt32` (its type drops the length 16)
+  that the function returns, as a `&` reference it may write:
+  `quarter_round x ia ib ic id' : Hiss.Res (Array UInt32)`, four `Hiss.get`s
+  and four `Hiss.set`s in the source's order, `.error .outOfBounds` from the
+  first `get` whose index is negative or not below the size.
+  `quarter_round_meets_code`, with no precondition on the indices: where
+  each is in bounds, the code returns and the state holds what hiss's
+  `quarter_round` succeeds with; where one is not, control reaches the panic
+  routine, and hiss's `quarter_round` is `.outOfBounds`. Its contract is the
+  audit's shape for an array by reference (below): `pre` is the state's
+  elements as read-write bytes at `rdi`, each word little-endian, `rdi ↦ₛ
+  Words.bytes x`; `args` gives the array the 16 elements of its type, `x.size
+  = 16` (the length is static, in no register, and Goose's type admits no
+  other), and each index its whole register; `acc` is `WrOK rdi 64`; `post`
+  is `∃∗ v, ⌜quarter_round x ia ib ic id' = .ok v⌝ ∗ (rdi ↦ₛ Words.bytes v)`;
+  `res` the success; `ends` the panic outcome at
+  `gg_asm_index_out_of_bounds`; the reservation 16. Two indices may be equal:
+  the code, as hiss's function, reads all four words before it writes any,
+  and writes them in the source's order, so the later write wins in both.
+  The proof is one region (the template's array part, below).
+- `GooseAsm/Words.lean`: `Words.bytes`, the elements of an array of `u32` as
+  the little-endian bytes of each word (`Words.word`, four `extractLsb'`s), and
+  the 32-bit load (`word_at`, element `i` at offset `4 * i`) and store
+  (`bytes_set`, `setIfInBounds` at `i`) on them.
 - `GooseAsm/Slice.lean`: `Slice.bytes`, the elements of a `u8` slice as the
   bytes a points-to assertion holds, which a contract with a slice argument
   and the audit both name.
@@ -326,29 +370,41 @@ requires the call to land on the panic routine's symbol.
   goose-goose's C's routine otherwise):
   `goose build -o t main.goose` in `link/`, on Linux x86-64, with nasm and
   CMake installed. The package `proved`'s sidecar names a CMake target, whose
-  `CMakeLists.txt` assembles `../../text/add3.asm` and each
-  `../../text/<name>/<name>.asm` as ELF with CMake's NASM support: nasm,
+  `CMakeLists.txt` assembles `../../text/add3.asm` and every file each
+  `../../text/<name>/MANIFEST` lists as ELF with CMake's NASM support: nasm,
   or the assembler the environment variable `ASM_NASM` names when the
   package is first configured. nasm reads a `.note.GNU-stack` section
   before each file (`--before`), so the program's stack is not executable
-  and the files stay as the proofs read them. goose-goose names the
-  function in each of its files `gg_function_1`, its specialization, so
-  `--prefix <name>_` gives each file's symbol its file's name
-  (`clamp_i16_gg_function_1`), in the object's symbol table alone: the code
-  is the same bytes. The two files of `text/grid_cell` take one prefix,
-  `grid_cell_`, which nasm gives to the names they call too, so each zero
-  width's call reaches `grid_cell_gg_asm_division_by_zero`, which
-  `proved/panic.c` defines as goose-goose's C defines
-  `gg_asm_division_by_zero`; `text/xor_into`'s takes `xor_into_`, so its call
-  reaches `xor_into_gg_asm_index_out_of_bounds`, goose-goose's C's
-  `gg_asm_index_out_of_bounds` in `panic.c`. `link/panic.sh PROGRAM` runs the
+  and the files stay as the proofs read them. Since B2.5 goose-goose names
+  each function after its name and specialization (`gg_clamp_i16_1`,
+  `gg_grid_cell_at_2`, `gg_quarter_round_2`), distinct across the files, so
+  each file is assembled as it is, its names its own: `proved/proved.goose`
+  declares the symbols themselves, and every call of a panic routine reaches
+  `proved/panic.c`'s `gg_asm_division_by_zero` or
+  `gg_asm_index_out_of_bounds`, defined as goose-goose's C defines them
+  (until B2.5 each file held `gg_function_1`, and nasm's `--prefix <name>_`
+  told them apart). The linker keeps only the archive members a program
+  calls, and the byte check wants every file of a MANIFEST in the program, so
+  `main.goose` calls `text/chacha20`'s other six files too, unproved: the B1
+  steps on a million random inputs, and `chacha_block`, ChaCha20's block
+  function as B2.5 ships it, on RFC 8439's block of section 2.3.2 and on a
+  million random states and outs, against Goose's own code. For
+  `quarter_round`, a million random states, each index below 16 fifteen
+  times in sixteen (so two of them are often equal), else -1, 16, 17 to
+  1040 or any `i64`: with every index in bounds, the file and Goose's own
+  quarter round, on a copy, must leave the same 16 words; with one out of
+  bounds, the file must reach its panic routine and leave the state as it
+  was, as Goose's own code does, whose bounds checks all come before its
+  first store (`panic.c`'s `quarter_round_try` catches the routine in the
+  process, as `xor_into_try` does). `link/panic.sh PROGRAM` runs the
   program with `divide-by-zero grid_cell` and `divide-by-zero grid_cell_at`,
   the panic of the inlined division, and each must end as goose-goose's C
   ends on a zero divisor: nothing on stdout, `goose runtime error: division
   by zero` on stderr, exit status 1; and with `index-out-of-bounds xor_into`,
-  `xor_into.asm` on a `src` shorter than its `dst`, called straight, which
-  must end as the C ends on an index out of bounds, `goose runtime error:
-  array index out of bounds`, exit status 1. A call of a function outside
+  `xor_into.asm` on a `src` shorter than its `dst`, and
+  `index-out-of-bounds quarter_round`, `quarter_round.asm` with an index of
+  16, each called straight, which must end as the C ends on an index out of
+  bounds, `goose runtime error: array index out of bounds`, exit status 1. A call of a function outside
   its file is nasm's `call f`, an `R_X86_64_PC32` relocation, which an
   executable takes (as
   `goose build` and goose-goose link the files) but a shared object
@@ -362,38 +418,40 @@ requires the call to land on the panic routine's symbol.
   or the JIT library `goose run` loads. The files are `statements.txt`'s:
   each theorem's `code:` line names the MANIFEST its `asm_text_nasm` line
   reads and that line's SHA-256 pin, which the check requires of the
-  MANIFEST, as the MANIFEST's of each file; the prefix of each MANIFEST's
-  names is `proved/CMakeLists.txt`'s (none for `text/MANIFEST`, `<name>_`
-  for `text/<name>/`). For every file, as the loader maps the program (from
+  MANIFEST, as the MANIFEST's of each file; the files are assembled as they
+  are, so their names are the program's symbols. For every file, as the loader maps the program (from
   `PT_LOAD` segments that are not writable, and no `DT_TEXTREL`): its first
   label's symbol is in `.text`, exactly once; from there each instruction
   line's bytes, decoded by Doppio's decoder, are the instruction Graken's
   reader gives for the line, each label where the decoding reaches it; each
   `extern` name is its symbol, and the call or jump that names it lands
-  exactly there (a panic routine, `grid_cell_gg_asm_division_by_zero` or
-  `xor_into_gg_asm_index_out_of_bounds`, which is what an `ends`'s `label!
+  exactly there (a panic routine, `gg_asm_division_by_zero` or
+  `gg_asm_index_out_of_bounds`, which is what an `ends`'s `label!
   "gg_asm_division_by_zero"` or `label! "gg_asm_index_out_of_bounds"` stands
   for);
   a table would be checked byte for byte where its first use reaches. Any
   failure names the file's line and why. With `--corrupt`, `link/corrupt.py`
   then patches copies of each program, finding the bytes with its own
-  reading of the ELF file, in six places: `qr_step.asm`'s `rol eax, 16` made
-  a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed at
-  `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short,
+  reading of the ELF file, in eight places: `qr_step.asm`'s `rol eax, 16`
+  made a rotation by 17, `grid_cell.asm`'s call of the panic routine pointed
+  at `grid_cell_at`'s entry, `hash_rounds.asm`'s `jne .L1` one byte short,
   `fnv1a.asm`'s `movzx r9d, byte [rdi+rdx]` made to read `[rdi+rdx*2]` (its
   SIB byte's scale), `xor_into.asm`'s store `xor [rdi+r8], r9b` made `or`
-  (its opcode), and its bounds check's `jae .Lbounds` made `jb`; the check
-  must fail on each, at that line (`qr_step.asm:10`, `grid_cell.asm:34`,
-  `hash_rounds.asm:15`, `fnv1a.asm:12`, `xor_into.asm:14`,
-  `xor_into.asm:12`). CI's link job runs both on `t`;
+  (its opcode), its bounds check's `jae .Lbounds` made `jb`,
+  `quarter_round.asm`'s last bounds check `cmp r8, 16` made to compare with
+  17, and its store `mov [rdi+rsi*4], r9d` made to write `[rdi+rsi*8]`; the
+  check must fail on each, at that line (`qr_step.asm:10`,
+  `grid_cell.asm:34`, `hash_rounds.asm:15`, `fnv1a.asm:12`,
+  `xor_into.asm:14`, `xor_into.asm:12`, `quarter_round.asm:13`,
+  `quarter_round.asm:36`). CI's link job runs both on `t`;
   the link test on a Linux machine runs them on the programs and JIT
   libraries of clang 17 and GCC 14.1, with nasm and with goose-asm.
 
 Every theorem rests on Lean's standard axioms alone (propext,
 Classical.choice, Quot.sound); CI checks that.
 
-`./recheck.sh` re-checks every theorem `statements.txt` lists (the ten),
-with everything they depend on (9,427 declarations), in checkers
+`./recheck.sh` re-checks every theorem `statements.txt` lists (the eleven),
+with everything they depend on (9,525 declarations), in checkers
 independent of Lean's own kernel:
 con-leche and con-ron, which ship with the toolchain (con-leche with a Lean
 proof that it never accepts a proof of False), and on x86-64 Linux Doppio,
@@ -479,21 +537,31 @@ The run fails, after writing the file, if:
   }`, the pointer then the length, and its equation is its length
   register read as that `int64_t`, the number of elements:
   `(regBits len t).toInt = ↑x.data.size`, which also says the length is
-  not negative and below 2^63. Its pointer register is `pre`'s and `acc`'s;
+  not negative and below 2^63. Its pointer register is `pre`'s and `acc`'s.
+  An array of `N` `u32`s by reference (`u32[N]&` in the source, `&<4N>` in
+  the header, hiss's parameter `Array UInt32`) takes one register, its
+  pointer, as goose's C passes it, and its equation is `x.f.size = N`, the
+  length its type gives it: a call passes no length, and Goose's type admits
+  no other, where hiss's `Array UInt32` would. Its pointer register is
+  `pre`'s and `acc`'s;
 - the Goose source's line that goose-goose's first line names (`line N`)
   is not exactly `fn f(p: T, ...)` with the header's parameter types, but
   for a `u8` slice, `[:]1` in the header, which is `const u8[:]`, a slice
   the function may only read, or `u8[:]`, one it may write: goose-goose's
   header writes both alike, and this is the one line of Goose the audit
-  reads. A `void` function must write exactly one slice, which hiss
-  translates to a `Hiss.Res (Array UInt8)`, that slice after the call (hiss
-  returns each slice a function may write, after its result if it has
-  one); a function that writes a slice and returns a value, or writes two,
-  is not a shape the audit knows yet, nor a `void` function that writes
-  none;
+  reads; and for a reference to an array of `u32`, `&<B>` in the header,
+  which is `u32[N]&` with `4N = B`, an array the function may write (`const
+  u32[N]&`, another element type or another length fail). A `void` function
+  must write exactly one slice or array, which hiss translates to a
+  `Hiss.Res` of its elements after the call, `Array UInt8` or `Array
+  UInt32` (hiss returns each slice or reference a function may write, after
+  its result if it has one); a function that writes and returns a value, or
+  writes two, is not a shape the audit knows yet, nor a `void` function that
+  writes none;
 - `pre` and `post` are not exactly, in order, the bytes of each slice
   argument where its pointer register points, or `acc` not exactly access
-  to them, all at the entry state's registers. A slice the function only
+  to them, all at the entry state's registers (each slice's or array's, in
+  the order of the arguments). A slice the function only
   reads is read-only bytes, the same in both (`rdi ↦ᵣ Slice.bytes
   x.data`), with read access (`RdOK rdi x.data.size`): a theorem assumes
   of it only what its caller's slice holds, gives the same bytes back and
@@ -502,12 +570,15 @@ The run fails, after writing the file, if:
   write access (`WrOK rdi x.dst.size`), and in `post` the elements hiss's
   function gives for it, `∃∗ v, ⌜spec <the fields> = .ok v⌝ ∗ (rdi ↦ₛ
   Slice.bytes v)`: where the call returns, the slice holds what hiss's
-  function succeeds with. A read-write cell is exclusive and read-only
-  cells are not (`CellDisjoint`), so a written slice's `pre` keeps its
-  bytes apart from every other slice's and from the caller's frame: the
-  contract covers the calls whose written slice overlaps no other
-  argument, which hiss's translation, each slice a value, needs. With no
-  slice, `pre`, `post` and `acc` are `emp`, `emp` and `True`. A piece more
+  function succeeds with. An array of `N` `u32`s by reference is the same as
+  a written slice with its words' little-endian bytes, `rdi ↦ₛ Words.bytes
+  x.x`, and write access to its `4N` bytes, a numeral (`WrOK rdi 64` for
+  `u32[16]&`). A read-write cell is exclusive and read-only cells are not
+  (`CellDisjoint`), so a written slice's or array's `pre` keeps its bytes
+  apart from every other argument's and from the caller's frame: the
+  contract covers the calls where it overlaps no other argument, which
+  hiss's translation, each a value, needs. With no slice or array, `pre`,
+  `post` and `acc` are `emp`, `emp` and `True`. A piece more
   (`⌜x.data.size < 100⌝`, or a writable byte at the slice's address, which
   no heap holds beside the read-only one: a `pre` no caller meets), fewer
   bytes, another register or array, the slices in another order, read-only
@@ -576,7 +647,21 @@ only, `src` writable, `src`'s access dropped, `dst` writable a byte
 further; in `args`, the length registers swapped, `dst`'s length unsigned;
 in `res`, `True`, an `rax` equation besides, hiss's function of the slices
 swapped; in `ends`, the division routine (which no file calls), another
-abort; in the source, `dst` declared `const`, `src` declared writable.
+abort; in the source, `dst` declared `const`, `src` declared writable. And
+for an array by reference, on `quarter_round`'s contract (32 of 32): in
+`pre`, read-only bytes, fifteen words of the sixteen, at an index register,
+a fact on the ghost beside it (`⌜x.size = 16⌝`), dropped, another encoding
+(a byte for each word), a writable byte past the array beside it; in
+`post`, `emp`, the state given back unchanged, any bytes (no link to hiss),
+the return state's `rdi`, read-only bytes, hiss's function with two indices
+swapped; in `acc`, dropped, read access only, 60 bytes, 4 more bytes
+besides; in `args`, the length dropped, 15, at most 16, two index registers
+swapped, an index's low half only, a bound on an index besides; in `res`,
+`True`, an `rax` equation besides, two indices swapped; in `ends`, the
+division routine, another abort; in the ghost, a pointer field beside the
+state; in the source, the state declared `const u32[16]&`, `u32[15]&`, or
+`u32[16]` by value. `fnv1a`'s 18 and `xor_into`'s 26, run again on the audit
+that knows arrays: 44 of 44.
 
 `add3` is hand-written: it has no Goose source, so no specification, and
 its `res` is written by hand. It is on the audit's list of hand-written
@@ -610,26 +695,31 @@ memory, a Graken or hiss bump), run `./statements.sh`, review `git diff
 statements.txt`, in which every changed line of a type, a contract or the
 convention is a change of what is proved, and commit it with the change
 that made it. A kind of contract the checks do not know yet (a slice of
-wider elements, a function that writes a slice and returns a value or
-writes two, a pointer to a struct, a vector argument, a result in memory)
+wider elements, an array of another element type or one the function may
+only read, a function that writes a slice and returns a value or writes
+two, a pointer to a struct, a vector argument, a result in memory)
 fails a check by design: extend the check in `Statements.lean` in the same
 change, so that it is reviewed with it, as the `u8` slice was with
-`fnv1a` and the written one with `xor_into`.
+`fnv1a`, the written one with `xor_into`, and the array of `u32` by
+reference with `quarter_round`.
 
 `text/regen.sh path/to/goose-goose.git@REF path/to/hiss` regenerates each
 `text/<name>/` and its `GooseAsm/Spec/<Name>.lean` from the `<name>.goose`
 beside it, with a goose-goose built from commit REF (or from a checkout's
 working tree, without `@REF`), and lists what changed. goose-goose writes
 a file for each function it takes (`-o out.c -s dir <name>.goose` names
-them `gg_function_<id>.asm`); regen.sh names each after its function, as
-the file's first line names it, and MANIFEST lists them all. The files are
-each function as goose-goose takes it on its own (`--leaves`): B2.4's
-callers rule keeps in C a function that a caller staying in C would
-inline, and each source's `main` stays in C (it prints) and calls its
-functions, so under that rule a source ships no file; `--leaves` lifts that
-rule alone, as goose-goose's `make bench` times each function. A source
-with the line `// regen.sh: --all` takes what `--all` adds too, and each
-file `--leaves` writes must come out the same with `--all`. Each file is
+them `gg_<function>_<id>.asm` since B2.5); regen.sh names each after its
+function, as the file's first line names it, and MANIFEST lists them all.
+The files are each function as goose-goose takes it on its own
+(`--leaves`): B2.4's callers rule keeps in C a function that a caller
+staying in C would inline; `--leaves` lifts that rule alone, as
+goose-goose's `make bench` times each function. Since B2.5 a source's
+`main` moves too, its prints islands of C, so that the rule lets its
+functions go with it, and each source writes `gg_main_0.asm` beside them
+(with `--leaves`, or with `--all` for the rest): `main` is no function a
+proof is about, and regen.sh leaves out the file whose first line names it.
+A source with the line `// regen.sh: --all` takes what `--all` adds too,
+and each file `--leaves` writes must come out the same with `--all`. Each file is
 written with `--lines`: `%line N+0 asm/text/<name>/<name>.goose` before
 each run of instructions from line N of the source, the source named from
 the repository's root (`--line-prefix`), so that goose-asm's `-g` line
@@ -637,7 +727,10 @@ tables point into the Goose source and no file carries a local path.
 Graken's reader takes such a line as an empty one, nasm and goose-asm
 assemble the same bytes with it as without, and regen.sh checks that each
 `%line` names the file's own source so. Every file is goose-goose
-3d553ef's (B2.4, call trees), and every spec is hiss 0.7.0+dev's (the
+24fd64d's (B2.5: loops in assembly, symbols from Goose names; against
+B2.4's 3d553ef, the proved files changed in their labels alone, and three
+of them gained a `%line` before their `ret`), and every spec is hiss
+0.7.0+dev's (the
 fork's dev, ce5a3c7; hiss 0.7.3, upstream's release with our merged
 fixes, translates every source the same but for its version line, so the
 pin stays). Code emitted afresh for the same source changes the MANIFEST's
@@ -648,9 +741,10 @@ translation emitted afresh changes its SHA-256 in `statements.txt`.
 ## A loop proof, as a template
 
 What `hash_rounds_meets_code` needed, for the loops after it, what
-`fnv1a_meets_code` added for a loop over memory, and what
-`xor_into_meets_code` added for a loop that writes memory and can panic
-(the last two parts).
+`fnv1a_meets_code` added for a loop over memory, what
+`xor_into_meets_code` added for a loop that writes memory and can panic,
+and what `quarter_round_meets_code` added for an array by reference with a
+bounds check per index (the last three parts).
 
 **Which loops can be proved.** A specification is hiss's translation, and
 hiss 0.7.0+dev (and 0.7.3, the same) translates:
@@ -696,7 +790,7 @@ zero-extended into it first).
 **The cut table and the invariant.** `inductive Cut | entry | loop (i :
 Nat)`, a cut at the head for each number of trips done, as Doppio cuts its
 loops; `lab` gives the head's label as Graken's reader scopes it,
-`gg_function_<id>.L<k>`. The invariant at `.loop i`, `pre`:
+`gg_<function>_<id>.L<k>`. The invariant at `.loop i`, `pre`:
 
 - what the entry gave and the code keeps: `rsp = t.rsp`, `SavedRegs t s`,
   `s.df = false`, `Kept t s`, `RdOK rsp 8`;
@@ -911,6 +1005,76 @@ and the contract: `distinct` in the source, once goose, hiss and
 goose-goose take it, would make the separation a promise every Goose call
 keeps, and a theorem about such calls would need a specification that
 reads memory as the loop goes.
+
+### An array by reference
+
+What `quarter_round_meets_code` added, for code that reads and writes an
+array of fixed size through a reference, with a bounds check per index.
+No loop: the template's cut table is the entry alone.
+
+**The contract.** hiss translates `u32[16]&` to an `Array UInt32`, which
+drops the length, and returns it as the function may write it; goose's C
+passes a pointer to its 64 bytes. So the ghost's field is the `Array`,
+`args` gives it the length its type gives it (`x.size = 16`: static, in no
+register, and the one Goose's type admits), `pre` is its words'
+little-endian bytes read-write at the pointer (`Words.bytes`), `acc` write
+access to `4 * 16` bytes, and `post` the written slice's `∃∗` over hiss's
+value. The audit checks exactly this shape, reading `u32[16]&` from the
+source's line and `&64` from the header.
+
+**The specification.** hiss writes `let mut x := x` as `have x := x`, which
+hides the `Hiss.get`s from `rw`: `dsimp only` first (zeta), then
+`Hiss.get_of_bounds` and `Hiss.set_of_bounds` (the sizes after each `set`
+by `Array.size_set`) and `Hiss.bind_ok`, and `getElem!_pos` to state the
+result with `x[i]!` (`after`, the four `setIfInBounds`), which keeps
+proofs out of the terms (`quarter_round_ok`). The abort is one lemma for all
+four checks: `by_cases` on each index in turn, `Hiss.get` failing at the
+first out of bounds (`quarter_round_err`).
+
+**The checks and the loads.** `xrun` steps the four `cmp` and `jae` (each
+`jae` a goal at `.Lbounds`'s `call`, four panic goals) and stops at the
+first load: the side condition `off + 4 ≤ 64` needs the index's bound,
+which `xrun` holds only as the branch's condition, `rsi <u 16#64` (the
+trace shows the side goal not closed). Name the four (`rename_i`), make
+them bounds on the registers as numbers (`BitVec.ult_iff_lt`,
+`BitVec.lt_def`), and `xrun` again: X86WP's access and window side goals,
+`(rsi.toNat * 4) % 2^64 + 4 ≤ 64` among them, close by `omega` with the
+bounds in the context, and it steps the loads, the quarter round, the
+stores and the `ret` in one go. The address is `rdi + rsi * 4#64`, the
+offset in the state's bytes `(rsi * 4#64).toNat`, which `off4` makes `4 *`
+hiss's index (`idx_iff`: an `Int64` not negative and below `n ≤ 2^63` is
+its bits as a number below `n`).
+
+**The stores.** After the `ret` the memory is the state's bytes under four
+`replaceWindow`s, each of `bytesW .W32` of a stored word, a 32-bit
+expression of the four loaded `wordOfBytes`. Rewrite the offsets (`off4`)
+and the loads (`Words.word_at`: element `i`, as `x[i]!`), then one lemma for
+the four stores, `bytes_qr`, whose four word equations are hypotheses on
+its implicit words: `rw [bytes_qr ...] at hm` unifies the words with the
+code's expressions and leaves the four equations as goals, so the code's
+expressions are never written out. Each closes by `simp only [qr,
+qr_step_rot, ...]` and nothing else: `qr_step_rot` and its kin state hiss's
+steps as the code computes them, a 32-bit `rotateLeft`, the operands in the
+order X86WP writes the code's `add` (source + destination) and `xor`
+(destination ^ source). Normalizing both sides with `BitVec.add_comm`,
+`xor_comm` and `or_comm` instead, the rotations expanded into shifts by
+`rotateLeft_def`, timed out (`acLt`, at 200000 heartbeats).
+
+**Equal indices.** Nothing in the proof assumes the indices distinct: the
+four loads read the original bytes, the four `replaceWindow`s and the four
+`setIfInBounds` happen in the same order, and `Words.bytes_set` holds at
+any index in bounds.
+
+**No lemma was added to Graken or X86WP.** The module builds in 5 seconds.
+The new lemmas are GooseAsm's: `Words.lean` (the encoding, `word_at`,
+`bytes_set`) and the module's specification, offset and step lemmas.
+
+**The link test.** The linker keeps only the members of the `proved`
+archive that the program calls, and the byte check wants every file of a
+MANIFEST in the program: a source whose MANIFEST holds files no theorem is
+about (`text/chacha20`'s steps and `chacha_block`) has `main.goose` call
+each of them too, against Goose's own code, or the check fails with `no
+symbol`.
 
 Graken holds Kraken at f354d1e3, where X86WP builds; Kraken's later
 byte-based memory model can be brought in when X86WP is ported to it.
