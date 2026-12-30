@@ -896,21 +896,36 @@ def Hiss.Res : Type → Type :=
       X86WP.XInfixAt GooseAsm.HashRounds.code k →
         X86WP.Mech.Contract.Meets GooseAsm.HashRounds.roundsC 0
           (Kraken.Labels.label! "gg_hash_rounds_1")
-  code: GooseAsm.HashRounds.code := GooseAsm.HashRounds.text.fn.hash_rounds, read by asm_text_nasm from text/hash_rounds/MANIFEST, sha256 17c420d0c81b940d5053e15bad644313c10b3238ff354eb136457f475640a62b
-    0ca0f7e713d765456589fdf064dfd0f4120a8ade049f945c28cf5bebbebb8cc3  hash_rounds.asm
+  code: GooseAsm.HashRounds.code := GooseAsm.HashRounds.text.fn.hash_rounds, read by asm_text_nasm from text/hash_rounds/MANIFEST, sha256 3d6ef7c4869f38db7a97e6818db91238ce2d7a3440fd1202c814d530a8af46f3
+    148479d87e78fccce815fd33434e7ce6e9e12c2655ccfdebac49801e2b3b26af  hash_rounds.asm
     ⸨prog|
       gg_hash_rounds_1:
       movq %rsi, %rax
+      movq $199007908736, %r8
+      movq $852891037441, %r9
       testq %rdi, %rdi
+      jz gg_hash_rounds_1.L1
+      movq %rdi, %rdx
+      andq $7, %rdx
+      shrq $3, %rdi
+      testq %rdx, %rdx
       jz gg_hash_rounds_1.L3
-      gg_hash_rounds_1.L1:
-      movq %rax, %rdx
-      shlq $5, %rdx
-      subq %rax, %rdx
-      lea 7(%rdx), %rax
-      addq $-1, %rdi
-      jnz gg_hash_rounds_1.L1
+      gg_hash_rounds_1.L4:
+      movq %rax, %rsi
+      shlq $5, %rsi
+      subq %rax, %rsi
+      lea 7(%rsi), %rax
+      addq $-1, %rdx
+      jnz gg_hash_rounds_1.L4
       gg_hash_rounds_1.L3:
+      testq %rdi, %rdi
+      jz gg_hash_rounds_1.L1
+      gg_hash_rounds_1.L6:
+      imulq %r9, %rax
+      addq %r8, %rax
+      addq $-1, %rdi
+      jnz gg_hash_rounds_1.L6
+      gg_hash_rounds_1.L1:
       ret⸩
   entry: label gg_hash_rounds_1, stack reservation 0
   contract: GooseAsm.HashRounds.roundsC : X86WP.Mech.Contract GooseAsm.HashRounds.Args

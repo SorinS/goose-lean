@@ -16,7 +16,8 @@ rest of the way to the form a loop invariant states:
 
 - a body that never reads its binding (a loop goose-goose counts down) is its step repeated once
   per trip, `Nat.repeat step c init` (`foldl_const`): with `i` trips done the state is `Nat.repeat
-  step i init`, and one trip more is `step` of that, by definition;
+  step i init`, and one trip more is `step` of that, by definition; such a loop unrolled into turns
+  of `m` trips and the trips left over runs `Nat.repeat step m` per turn (`repeat_add`);
 - a body that reads its binding is a fold whose next trip is the step at the next index
   (`foldl_range'_succ`): with `i` trips done the state is the fold over `List.range' lo i`, and one
   trip more is the step at `lo + i` of that.
@@ -30,6 +31,14 @@ theorem repeat_succ' {β : Type} (f : β → β) (n : Nat) (b : β) :
   induction n generalizing b with
   | zero => rfl
   | succ n ih => simp only [Nat.repeat, ih]
+
+/-- `m + n` repetitions are `n`, then `m` more: a loop unrolled into turns of `m` trips each and the
+trips left over (`hash_rounds`, since goose-goose B2.6) states its two loops' progress through it. -/
+theorem repeat_add {β : Type} (f : β → β) (m n : Nat) (b : β) :
+    Nat.repeat f (m + n) b = Nat.repeat f m (Nat.repeat f n b) := by
+  induction m with
+  | zero => rw [Nat.zero_add]; rfl
+  | succ m ih => rw [Nat.succ_add]; simp only [Nat.repeat, ih]
 
 /-- A fold that never reads the list's elements: its step repeated once per element. -/
 theorem foldl_const {α β : Type} (f : β → β) (l : List α) (b : β) :

@@ -36,9 +36,10 @@
 #   path/to/goose-goose.git       that checkout's working tree, as it is
 #
 # or a stage-1 compiler already built (an executable file).
-# Every text/<name>/ comes from goose-goose 24fd64d (B2.5: loops in
-# assembly, symbols from Goose names, gg_<name>_<id>), and every translation
-# from hiss 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
+# Every text/<name>/ comes from goose-goose 0049329 (B2.6: a loop's 64-bit
+# constants in registers, short counted loops unrolled and their copies
+# folded; symbols gg_<name>_<id> since B2.5), and every translation from
+# hiss 0.7.0+dev (the dev branch of github.com/SorinS/hiss, ce5a3c7).
 set -e
 usage="usage: text/regen.sh path/to/goose-goose.git[@REF] path/to/hiss"
 src=${1:?$usage}
