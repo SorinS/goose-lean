@@ -1,6 +1,7 @@
 # asm/: the assembly proofs (Graken: Kraken, X86WP and the NASM reader;
 # GooseAsm) and the proved NASM files, assembled by nasm, linked into a Goose
-# program.
+# program, whose bytes Graken's byte check (A5) reads back as the proofs'
+# instructions.
 name: asm
 
 on:
@@ -65,6 +66,11 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q nasm
           nasm -v
+      - name: Install elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: The proved NASM files, assembled by nasm, against Goose's own code
         run: |
           goose build -o t main.goose && ./t
@@ -76,3 +82,11 @@ jobs:
       # runtime's message on stderr, exit status 1.
       - name: A zero divisor ends in the C runtime's panic
         run: sh panic.sh ./t
+      # Graken's byte check, from the commit asm/ pins: the bytes of every
+      # proved function in t decode to the instructions its theorem is about,
+      # every call outside its file lands on its symbol (statements.txt names
+      # the MANIFESTs and their pins). Then copies of t with one byte of a
+      # proved function changed, one call pointed elsewhere and one jump made
+      # short must each fail it, at their line.
+      - name: The bytes of every proved function in t are its theorem's (byte check, A5)
+        run: bash bytecheck.sh --corrupt ./t
